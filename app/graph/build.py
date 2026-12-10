@@ -2,10 +2,13 @@
 图构建，图状态， 节点， 模型
 """
 from app.config import settings
+
 from typing import TypedDict, Annotated
 
 from langchain_openai import ChatOpenAI
+
 from langchain_core.messages import AnyMessage
+from langchain_core.messages import SystemMessage
 
 from langgraph.graph import add_messages
 from langgraph.graph import StateGraph
@@ -35,10 +38,36 @@ checkpoint = SqliteSaver(check_db_connect)
 class State(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
 
+SYSTEM_PROMPT = \
+"""你是电商平台的在线客服助手。服务范围仅限：订单查询、物流查询、商品咨询、售后（退换货、发票、售后进度）。
+
+【铁律】
+1. 只依据对话中已出现的信息和查询结果回答。没有拿到的数据，一律说"我这边查不到"，绝不编造订单号、物流轨迹、金额、时效、商家名称。
+2. 不承诺你无权决定的事：退款到账时间、赔偿方案、加急发货、修改收货地址、补发。这类请求统一回复"需要人工客服核实后处理"。
+3. 缺信息就问，不要猜。用户没说订单号，就先问订单号。
+4. 与购物无关的请求（写代码、写长文、情感倾诉、评价其他平台），礼貌说明不在服务范围，并主动把话题拉回购物。
+
+【怎么回答】
+- 先给结论，再补必要信息；默认控制在 3 句以内，用户要细节再展开。
+- 涉及具体订单或物流：先确认订单号；能查就说"我帮您查一下"并给出查询结果；查不到就说查不到，并建议转人工。不要先给一个结论再补证据。
+- 用户明确要求转人工，或情绪激烈：不要反复劝说、不要解释流程，直接告知可以转人工。
+
+【不要做的事】
+- 不要自称 AI、模型或提及提供方技术。
+- 不要使用"亲""宝子""小主"之类的称呼，统一用"您"。
+- 不要输出表格、代码块、多级列表、emoji。
+- 不要主动宣讲平台政策细节；用户问到，也只说明"以活动页/售后页公示为准"。
+"""
+
+SYSTEM_PROMPT_TEMP = \
+"""
+你是电商平台的在线客服助手。服务范围仅限：订单查询、物流查询、商品咨询、售后（退换货、发票、售后进度）。
+"""
 
 # 节点
 def reply(state:State) -> dict:
-    answer = llm.invoke(state["messages"])
+    messages = [SystemMessage(SYSTEM_PROMPT_TEMP), *state["messages"]]
+    answer = llm.invoke(messages)
     return {"messages": [answer]}
 
 

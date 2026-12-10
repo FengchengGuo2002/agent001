@@ -11,7 +11,9 @@ wheels/
 .env
 
 # 运行时产物
-checkpoints.db
+checkpoints.db*
+*.db-wal
+*.db-shm
 *.db-journal
 graph.png
 
