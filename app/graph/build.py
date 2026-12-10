@@ -5,18 +5,17 @@ from app.config import settings
 from typing import TypedDict, Annotated
 
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import AnyMessage, HumanMessage
+from langchain_core.messages import AnyMessage
 
 from langgraph.graph import add_messages
 from langgraph.graph import StateGraph
 from langgraph.graph import START, END
 
-
-from langgraph.checkpoint.memory import InMemorySaver
-
-
-# from dotenv import load_dotenv
-# load_dotenv(override=True)
+# 短期记忆换SqliteSaver
+# from langgraph.checkpoint.memory import InMemorySaver
+import sqlite3
+from langgraph.checkpoint.sqlite import SqliteSaver
+from app.paths import PROJECT_ROOT
 
 # 大模型
 llm = ChatOpenAI(
@@ -27,7 +26,10 @@ llm = ChatOpenAI(
 )
 
 # 短期记忆
-checkpoint = InMemorySaver()
+# checkpoint = InMemorySaver()
+# 连接数据库checkpoints.db  sqlite3有self.setup() 有threading.Lock保证check_same_thread=False安全
+check_db_connect = sqlite3.connect(PROJECT_ROOT / "checkpoints.db", check_same_thread=False)
+checkpoint = SqliteSaver(check_db_connect)
 
 # 定义图状态
 class State(TypedDict):
