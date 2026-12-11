@@ -3,7 +3,9 @@
 """
 from app.config import settings
 
-from typing import TypedDict, Annotated
+from pydantic import BaseModel
+
+from typing import TypedDict, Annotated, Literal
 
 from langchain_openai import ChatOpenAI
 
@@ -39,6 +41,11 @@ TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 llm_with_tools = llm.bind_tools(TOOLS)
 
 
+class Intent(BaseModel):
+    intent: Literal["pre_sales", "order_status", "after_sales", "chitchat", "unknown"]
+
+llm_router = llm.with_structured_output(Intent)
+
 # 短期记忆
 # checkpoint = InMemorySaver()
 # 连接数据库checkpoints.db  sqlite3有self.setup() 有threading.Lock保证check_same_thread=False安全
@@ -48,6 +55,21 @@ checkpoint = SqliteSaver(check_db_connect)
 # 定义图状态
 class State(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
+    intent: str
+
+ROUTER_PROMPT = \
+"""判断用户最新一条消息属于哪类需求。只分类，不回答。
+- pre_sales: 购买前（价格、参数、库存、发货时效、商品对比）
+- order_status: 已下单（订单状态、物流、改地址、催发货）
+- after_sales: 购买后（退换货、发票、质量问题、售后进度）
+- chitchat: 打招呼、寒暄、与购物无关
+- unknown: 像业务问题但缺关键信息，无法归入以上任何一类
+"""
+# 意图判断节点
+def classify(state:State) -> dict:
+    messages = [SystemMessage(ROUTER_PROMPT), state["messages"][-1]]
+    result = llm_router.invoke(messages)
+    return {"intent": result.intent}
 
 SYSTEM_PROMPT = \
 """你是电商平台的在线客服助手。服务范围仅限：订单查询、物流查询、商品咨询、售后（退换货、发票、售后进度）。
@@ -70,9 +92,7 @@ SYSTEM_PROMPT = \
 - 不要输出表格、代码块、多级列表、emoji。
 - 不要主动宣讲平台政策细节；用户问到，也只说明"以活动页/售后页公示为准"。
 """
-
-
-# 图节点
+# 回复节点
 def reply(state:State) -> dict:
     messages = [SystemMessage(SYSTEM_PROMPT), *state["messages"]]
     answer = llm_with_tools.invoke(messages)
