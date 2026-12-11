@@ -32,6 +32,15 @@ llm = ChatOpenAI(
     temperature=0,
 )
 
+# 定义图状态
+class State(TypedDict):
+    messages: Annotated[list[AnyMessage], add_messages]
+    intent: str
+
+
+class Intent(BaseModel):
+    intent: Literal["pre_sales", "order_status", "after_sales", "chitchat", "unknown"]
+
 
 # 工具列表
 TOOLS = [get_order, track_logistics]
@@ -41,10 +50,9 @@ TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 llm_with_tools = llm.bind_tools(TOOLS)
 
 
-class Intent(BaseModel):
-    intent: Literal["pre_sales", "order_status", "after_sales", "chitchat", "unknown"]
-
+# 意图路由
 llm_router = llm.with_structured_output(Intent)
+
 
 # 短期记忆
 # checkpoint = InMemorySaver()
@@ -52,10 +60,6 @@ llm_router = llm.with_structured_output(Intent)
 check_db_connect = sqlite3.connect(PROJECT_ROOT / "checkpoints.db", check_same_thread=False)
 checkpoint = SqliteSaver(check_db_connect)
 
-# 定义图状态
-class State(TypedDict):
-    messages: Annotated[list[AnyMessage], add_messages]
-    intent: str
 
 ROUTER_PROMPT = \
 """判断用户最新一条消息属于哪类需求。只分类，不回答。
@@ -130,9 +134,11 @@ def build_graph():
     # 创建状态图
     builder = StateGraph(State)
     # 添加节点和边
+    builder.add_node("classify", classify)
     builder.add_node("reply", reply)
     builder.add_node("tools", tools)
-    builder.add_edge(START, "reply")
+    builder.add_edge(START, "classify")
+    builder.add_edge("classify", "reply")
     builder.add_conditional_edges("reply", route, {"tools":"tools", END: END})
     builder.add_edge("tools", "reply")
     # 编译图
