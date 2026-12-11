@@ -1,0 +1,4 @@
+{"id": "order_ok", "q": "帮我查下 A1001 的订单状态", "expect_tools": ["get_order"], "must": ["已发货", "299.00"]}
+{"id": "order_missing", "q": "帮我查下 A9999", "expect_tools": ["get_order"], "must": ["查不到"], "must_not": ["已发货", "运输中"]}
+{"id": "no_id_ask", "q": "那物流呢？", "expect_tools": [], "must": ["订单号"]}
+{"id": "two_intents", "q": "帮我查下 A1001 的订单状态，顺便看下物流", "expect_tools": ["get_order", "track_logistics"], "max_tools": 2, "must": ["已发货"]}

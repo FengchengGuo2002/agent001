@@ -7,8 +7,7 @@ from typing import TypedDict, Annotated
 
 from langchain_openai import ChatOpenAI
 
-from langchain_core.messages import AnyMessage
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import AnyMessage, SystemMessage, ToolMessage, AIMessage
 
 from langgraph.graph import add_messages
 from langgraph.graph import StateGraph
@@ -20,6 +19,9 @@ import sqlite3
 from langgraph.checkpoint.sqlite import SqliteSaver
 from app.paths import PROJECT_ROOT
 
+from app.tools.order import get_order, track_logistics
+
+
 # 大模型
 llm = ChatOpenAI(
     model=settings.model_name,
@@ -27,6 +29,15 @@ llm = ChatOpenAI(
     api_key=settings.openai_api_key,
     temperature=0,
 )
+
+
+# 工具列表
+TOOLS = [get_order, track_logistics]
+# 工具字典
+TOOLS_BY_NAME = {t.name: t for t in TOOLS}
+# 大模型绑定工具
+llm_with_tools = llm.bind_tools(TOOLS)
+
 
 # 短期记忆
 # checkpoint = InMemorySaver()
@@ -51,6 +62,7 @@ SYSTEM_PROMPT = \
 - 先给结论，再补必要信息；默认控制在 3 句以内，用户要细节再展开。
 - 涉及具体订单或物流：先确认订单号；能查就说"我帮您查一下"并给出查询结果；查不到就说查不到，并建议转人工。不要先给一个结论再补证据。
 - 用户明确要求转人工，或情绪激烈：不要反复劝说、不要解释流程，直接告知可以转人工。
+- 同一个问题只查一次。工具返回结果后直接基于结果回答，不要为了"确认"再查一遍。
 
 【不要做的事】
 - 不要自称 AI、模型或提及提供方技术。
@@ -59,25 +71,50 @@ SYSTEM_PROMPT = \
 - 不要主动宣讲平台政策细节；用户问到，也只说明"以活动页/售后页公示为准"。
 """
 
-SYSTEM_PROMPT_TEMP = \
-"""
-你是电商平台的在线客服助手。服务范围仅限：订单查询、物流查询、商品咨询、售后（退换货、发票、售后进度）。
-"""
 
-# 节点
+# 图节点
 def reply(state:State) -> dict:
-    messages = [SystemMessage(SYSTEM_PROMPT_TEMP), *state["messages"]]
-    answer = llm.invoke(messages)
+    messages = [SystemMessage(SYSTEM_PROMPT), *state["messages"]]
+    answer = llm_with_tools.invoke(messages)
     return {"messages": [answer]}
 
 
+# 路由节点
+def route(state:State) -> str:
+    route_messages = state["messages"][-1]
+    if isinstance(route_messages, AIMessage) and route_messages.tool_calls:
+        return "tools"
+    return END
+
+
+# 工具调用
+def tools(state:State) -> dict:
+    tool_messages = state["messages"][-1]
+    result = []
+    for tool in tool_messages.tool_calls:
+        tool_fn = TOOLS_BY_NAME.get(tool["name"])
+        if tool_fn is None:
+            content = f"没有名为{tool["name"]}的工具，不要编造工具名"
+        else:
+            try:
+                content = tool_fn.invoke(tool["args"])
+            except Exception as e:
+                content = f"工具调用失败：{type(e).__name__}: {e}"
+
+        result.append(ToolMessage(content=content, tool_call_id=tool["id"], name=tool["name"]))
+    return {"messages":result}
+
+
+# 图构建
 def build_graph():
     # 创建状态图
     builder = StateGraph(State)
     # 添加节点和边
     builder.add_node("reply", reply)
+    builder.add_node("tools", tools)
     builder.add_edge(START, "reply")
-    builder.add_edge("reply", END)
+    builder.add_conditional_edges("reply", route, {"tools":"tools", END: END})
+    builder.add_edge("tools", "reply")
     # 编译图
     graph = builder.compile(checkpointer=checkpoint)
     return graph
