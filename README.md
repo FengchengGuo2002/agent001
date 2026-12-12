@@ -1,19 +1,84 @@
-# 电商智能客服 Agent
+# GFC Agent 001
 
-基于 LangGraph 的电商客服 agent，目标是**可评测、有权限边界、支持人工接管**。
+基于 LangGraph 的电商客服 Agent：工具调用、权限边界、人工接管、可评测。
+用 LangGraph 把「分类 → 回复 → 工具 → 回复」编成可持久化、可评测的对话状态机。
 
-> 状态：进行中 · 当前进度 I1（最小图 + 会话记忆已验证 + 工具调用 + 最小测评）
+## 架构
 
-## 设计要点
+```mermaid
+graph TD
+    __start__ --> classify
+    classify --> reply
+    reply -.-> __end__
+    reply -.-> tools
+    tools --> reply
+```
 
-- 状态查询走工具调用，政策条款走 RAG（答案在库里，不在向量库里）
-- 读写分层的工具契约，写操作需二次确认 + 幂等键
-- 越权请求拦截 + 转人工（interrupt 挂起）
-- golden set 驱动的回归评测，每条迭代红→绿
+| 节点 | 职责 |
+|---|---|
+| `classify` | 分诊：输出五类意图之一 |
+| `reply` | 按意图拼提示词，带工具调用 |
+| `route` | 有 `tool_calls` 去 `tools`，否则结束 |
+| `tools` | 执行工具、回填 `ToolMessage`，环回 `reply` |
+
+## 能力与边界
+
+| 工具 | 作用 |
+|---|---|
+| `get_order` | 订单状态、金额、下单时间 |
+| `track_logistics` | 承运商、运单号、最新节点、预计到达 |
+
+写进提示词并且用评测验证过的边界：
+
+- 查不到的数据一律说"查不到"，不编造单号、金额、时效。
+- 退款到账、赔偿、改地址、补发：转人工。
+- 与购物无关的请求：一句话拒答，拉回业务。
+- 模糊问法先澄清，不猜订单号。
 
 ## 快速开始
 
 ```bash
-cp .env.example .env   # 填入 OPENAI_API_KEY 等
 uv sync
-uv run python -m app.demos
+# 新建 .env，填两个变量（兼容 OpenAI 协议即可）
+# OPENAI_API_KEY=...
+# OPENAI_BASE_URL=https://api.deepseek.com
+uv run python eval/run_eval.py
+uv run python -m pytest -q
+```
+
+## 评测
+
+| 类别 | 位置 | 是否联网 |
+|---|---|---|
+| 行为用例 | `eval/golden.jsonl` + `run_eval.py` | 是，每次真实调用模型 |
+| 单元测试 | `tests/` | 否，毫秒级 |
+
+当前结果：`eval` 5/5，`pytest` 9 passed。
+
+## 目录
+
+```
+src/app/
+  graph/   state / prompts / nodes / build
+  tools/   order / registry
+  data/    订单与物流 mock
+eval/      行为评测
+tests/     单元测试
+scripts/   各迭代验收脚本
+docs/      计划与基线
+```
+
+## 路线
+
+| 迭代 | 内容 | 状态 |
+|---|---|---|
+| I1 | 单节点图 + 会话持久化 | 完成 |
+| I2 | 工具调用 + 溯源校验 + 最小评测 | 完成 |
+| I3 | 意图路由与分意图提示 | 完成 |
+| I4 | RAG 知识库 | 待做 |
+| I5 | 售后与政策判定 | 待做 |
+| I6 | 人工接管（interrupt） | 待做 |
+
+## License
+
+MIT
