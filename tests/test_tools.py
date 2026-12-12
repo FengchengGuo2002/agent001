@@ -10,5 +10,5 @@ def test_get_order_missing():
 def test_track_logistics_known():
     assert "顺丰" in track_logistics.invoke({"order_id": "A1001"})
 
-def test_registry_exposes_both_tools():
-    assert set(TOOLS_BY_NAME) == {"get_order", "track_logistics"}
+def test_registry_exposes_all_tools():
+    assert set(TOOLS_BY_NAME) == {"get_order", "track_logistics", "check_after_sales"}
