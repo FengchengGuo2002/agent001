@@ -24,8 +24,13 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "grandalf>=0.8",
+    "pytest>=9.2.0",
     "rich>=15.0.0",
 ]
 
 [tool.uv.build-backend]
 module-name = "app"
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
