@@ -20,3 +20,6 @@ graph.png
 # IDE
 .idea/
 .vscode/
+
+# test
+scripts/test.py
