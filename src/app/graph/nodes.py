@@ -7,7 +7,7 @@ from langgraph.graph import END
 from app.graph.state import Intent, State
 from app.llm import llm, llm_with_tools
 from app.tools.registry import TOOLS_BY_NAME
-from app.graph.prompts import ROUTER_PROMPT, SYSTEM_PROMPT
+from app.graph.prompts import ROUTER_PROMPT, SYSTEM_PROMPT, INTENT_PROMPTS
 
 # 意图路由
 llm_router = llm.with_structured_output(Intent)
@@ -20,7 +20,10 @@ def classify(state:State) -> dict:
 
 
 def reply(state:State) -> dict:
-    messages = [SystemMessage(SYSTEM_PROMPT), *state["messages"]]
+    intent = state.get("intent")
+    specific = INTENT_PROMPTS.get(intent, "")
+    prompt = SYSTEM_PROMPT + (f"\n\n{specific}" if specific else "")
+    messages = [SystemMessage(prompt), *state["messages"]]
     answer = llm_with_tools.invoke(messages)
     return {"messages": [answer]}
 
