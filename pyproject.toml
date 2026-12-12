@@ -26,3 +26,6 @@ dev = [
     "grandalf>=0.8",
     "rich>=15.0.0",
 ]
+
+[tool.uv.build-backend]
+module-name = "app"
