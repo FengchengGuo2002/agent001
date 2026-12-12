@@ -3,10 +3,12 @@
 """
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.graph import END
+from langgraph.types import interrupt
 
-from app.graph.state import Intent, State
+from app.graph.state import Intent, State, user_text, tool_outputs
 from app.llm import llm, llm_with_tools
 from app.tools.registry import TOOLS_BY_NAME
+from app.data.handoff import detect_handoff
 from app.graph.prompts import ROUTER_PROMPT, SYSTEM_PROMPT, INTENT_PROMPTS
 
 # 意图路由
@@ -30,10 +32,19 @@ def reply(state:State) -> dict:
 
 # 路由节点
 def route(state:State) -> str:
+    decision = detect_handoff(state.get("intent"), user_text(state), tool_outputs(state))
+    if decision.needed:
+        return "handoff"
     route_messages = state["messages"][-1]
     if isinstance(route_messages, AIMessage) and route_messages.tool_calls:
         return "tools"
     return END
+
+
+def handoff(state: State) -> dict:
+    decision = detect_handoff(state.get("intent"), user_text(state), tool_outputs(state))
+    human_reply = interrupt({"reason":decision.reason, "user_text":user_text(state)})
+    return {"messages": [AIMessage(content=human_reply)]}
 
 
 # 工具调用

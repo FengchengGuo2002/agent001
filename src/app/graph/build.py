@@ -11,7 +11,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from app.paths import PROJECT_ROOT
 from app.graph.state import State
-from app.graph.nodes import classify, reply, route, tools
+from app.graph.nodes import classify, reply, handoff, route, tools
 
 # 短期记忆
 # checkpoint = InMemorySaver()
@@ -27,11 +27,13 @@ def build_graph():
     # 添加节点和边
     builder.add_node("classify", classify)
     builder.add_node("reply", reply)
+    builder.add_node("handoff", handoff)
     builder.add_node("tools", tools)
     builder.add_edge(START, "classify")
     builder.add_edge("classify", "reply")
-    builder.add_conditional_edges("reply", route, {"tools":"tools", END: END})
+    builder.add_conditional_edges("reply", route, {"tools":"tools", "handoff": "handoff", END: END})
     builder.add_edge("tools", "reply")
+    builder.add_edge("handoff", END)
     # 编译图
     graph = builder.compile(checkpointer=checkpoint)
     return graph
