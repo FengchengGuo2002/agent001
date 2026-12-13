@@ -1,14 +1,18 @@
 """
 图节点
 """
+import hashlib
+
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.graph import END
 from langgraph.types import interrupt
+from langchain_core.runnables import RunnableConfig
 
 from app.graph.state import Intent, State, user_text, tool_outputs
 from app.llm import llm, llm_with_tools
 from app.tools.registry import TOOLS_BY_NAME
 from app.data.handoff import detect_handoff
+from app.data.tickets import create_ticket
 from app.graph.prompts import ROUTER_PROMPT, SYSTEM_PROMPT, INTENT_PROMPTS
 from app.graph.context import window_messages
 
@@ -38,14 +42,56 @@ def route(state:State) -> str:
         return "handoff"
     route_messages = state["messages"][-1]
     if isinstance(route_messages, AIMessage) and route_messages.tool_calls:
+        for call in route_messages.tool_calls:
+            if call["name"] == "prepare_ticket":
+                return "ticket_confirm"
         return "tools"
     return END
 
 
+# 客服节点
 def handoff(state: State) -> dict:
     decision = detect_handoff(state.get("intent"), user_text(state), tool_outputs(state))
     human_reply = interrupt({"reason":decision.reason, "user_text":user_text(state)})
     return {"messages": [AIMessage(content=human_reply)]}
+
+
+# 建单确认节点：模型只准备，不落库；用户确认后才写工单
+def ticket_confirm(state: State, config: RunnableConfig) -> dict:
+    tool_messages = state["messages"][-1]
+    prepare_call = None
+    for call in tool_messages.tool_calls:
+        if call["name"] == "prepare_ticket":
+            prepare_call = call
+
+    draft = prepare_call["args"]
+
+    approved = interrupt({
+        "question": "确认提交工单？",
+        "category": draft["category"],
+        "summary": draft["summary"],
+    })
+
+    if not approved:
+        return {"messages":[
+            ToolMessage(content="用户取消", tool_call_id=prepare_call["id"]),
+            AIMessage(content="已取消，没有提交工单。"),
+        ]}
+
+    thread_id = config["configurable"]["thread_id"]
+    digest = hashlib.md5(draft["summary"].encode()).hexdigest()[:8]
+    idempotency_key = f"{thread_id}:{draft['category']}:{digest}"
+    ticket_id, created = create_ticket(idempotency_key, thread_id, draft["category"], draft["summary"])
+
+    if created:
+        content = f"已提交，工单号 {ticket_id}。"
+    else:
+        content = f"这个请求之前提交过，单号 {ticket_id}。"
+
+    return {"messages":[
+        ToolMessage(content="已提交", tool_call_id=prepare_call["id"]),
+        AIMessage(content=content),
+    ]}
 
 
 # 工具调用

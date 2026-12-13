@@ -27,17 +27,17 @@ def judge_after_sales(order_id: str, today: date) -> str:
 
     # 窗口按自然日计算：签收当天为第 0 天，第 7 天结束前均可退
     days = (today - _parse_day(order["delivered_at"])).days
-    lines = [f"订单{order['order_id']}｜签收于{order['delivered_at']}｜距签收{days}天"]
+    lines = [f"订单{order['order_id']}｜签收于{order['delivered_at']}｜距签收{days}天。"]
 
     if days <= RETURN_WINDOW_DAYS:
-        lines.append(f"在无理由退货窗口内（{RETURN_WINDOW_DAYS}天）：{POLICY_TEXT['return']}")
+        lines.append(f"在无理由退货窗口内（{RETURN_WINDOW_DAYS}天）：{POLICY_TEXT['return']}。")
     else:
-        lines.append(f"已超出无理由退货窗口（{RETURN_WINDOW_DAYS}天）")
+        lines.append(f"已超出无理由退货窗口（{RETURN_WINDOW_DAYS}天）。")
 
     if days <= QUALITY_WINDOW_DAYS:
-        lines.append(f"质量问题仍在窗口内（{QUALITY_WINDOW_DAYS}天）：{POLICY_TEXT['quality']}")
+        lines.append(f"质量问题仍在窗口内（{QUALITY_WINDOW_DAYS}天）：{POLICY_TEXT['quality']}。")
     else:
-        lines.append(f"质量问题窗口也已超出（{QUALITY_WINDOW_DAYS}天），需转人工核实")
+        lines.append(f"质量问题窗口也已超出（{QUALITY_WINDOW_DAYS}天），需转人工核实。")
 
-    lines.append("涉及退款金额与到账时间：转人工核实，不代客服承诺")
-    return "\n".join(lines)
+    lines.append("涉及退款金额与到账时间：转人工核实，不代客服承诺。")
+    return "".join(lines)
