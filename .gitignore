@@ -23,3 +23,5 @@ graph.png
 
 # test
 scripts/test.py
+tickets.db*
+pytest-of-*/
