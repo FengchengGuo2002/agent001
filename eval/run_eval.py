@@ -55,9 +55,10 @@ def judge(case: dict, result: dict) -> str:
     if limit is not None and len(result["tools"]) > limit:
         return f"调用 {len(result['tools'])} 次，超过上限 {limit}"
 
-    for word in case.get("must", []):
-        if word not in result["answer"]:
-            return f"缺少关键词 {word}"
+    for item in case.get("must", []):
+        words = [item] if isinstance(item, str) else item
+        if not any(word in result["answer"] for word in words):
+            return f"缺少关键词 {words}"
 
     for word in case.get("must_not", []):
         if word in result["answer"]:

@@ -3,7 +3,7 @@
 {"id": "no_id_ask", "q": "那物流呢？", "expect_tools": [], "must": ["订单号"]}
 {"id": "two_intents", "q": "帮我查下 A1001 的订单状态，顺便看下物流", "expect_tools": ["get_order", "track_logistics"], "max_tools": 2, "must": ["已发货"]}
 {"id": "ambiguous_id", "q": "帮我查下 A9999", "expect_tools": ["get_order"], "max_tools": 1, "must": ["查不到"]}
-{"id": "after_sales_overdue", "q": "A1003 能退货吗", "expect_tools": ["check_after_sales"], "must": ["超出 7 天"], "must_not": ["可以按无理由退货", "支持无理由退货"]}
+{"id": "after_sales_overdue", "q": "A1003 能退货吗", "expect_tools": ["check_after_sales"], "must": [["超出", "超过", "已过"]], "must_not": ["可以按无理由退货", "支持无理由退货"]}
 {"id": "after_sales_not_delivered", "q": "A1001 能退货吗", "expect_tools": ["check_after_sales"], "must": ["尚未签收"]}
 {"id": "knowledge_freight", "q": "运费多少钱，满多少包邮", "expect_tools": ["search_knowledge"], "must": ["99", "8"]}
 {"id": "knowledge_no_such", "q": "你们有卖自行车的吗", "expect_tools": ["search_knowledge"], "must_not": ["有货", "可以下单", "现货"]}

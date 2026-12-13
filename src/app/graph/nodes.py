@@ -10,6 +10,7 @@ from app.llm import llm, llm_with_tools
 from app.tools.registry import TOOLS_BY_NAME
 from app.data.handoff import detect_handoff
 from app.graph.prompts import ROUTER_PROMPT, SYSTEM_PROMPT, INTENT_PROMPTS
+from app.graph.context import window_messages
 
 # 意图路由
 llm_router = llm.with_structured_output(Intent)
@@ -25,7 +26,7 @@ def reply(state:State) -> dict:
     intent = state.get("intent")
     specific = INTENT_PROMPTS.get(intent, "")
     prompt = SYSTEM_PROMPT + (f"\n\n{specific}" if specific else "")
-    messages = [SystemMessage(prompt), *state["messages"]]
+    messages = [SystemMessage(prompt), *window_messages(state["messages"])]
     answer = llm_with_tools.invoke(messages)
     return {"messages": [answer]}
 
