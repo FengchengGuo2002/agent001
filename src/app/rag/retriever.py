@@ -17,7 +17,7 @@ class Hit:
 _UNIT = r"(?:小时|分钟|天|年|月|日|周|秒|元|折|公斤|千克|克|米|寸|度)"
 _NUMBER_WITH_UNIT = re.compile(rf"(?<![\d.])\d+(?:\.\d+)?\s*{_UNIT}")
 
-def tokens(text: str) -> list[str]:
+def _tokens(text: str) -> list[str]:
     """中文按 2-gram 切，英文数字按整词切。"""
     text = text.lower()
     # 匹配如：30天、19公斤   数字+单位
@@ -45,7 +45,7 @@ def _build_idf(docs: list[list[str]]) -> dict[str, float]:
     return idf
 
 
-_DOC_TOKENS = [tokens(doc["title"] + doc["text"]) for doc in KNOWLEDGE]
+_DOC_TOKENS = [_tokens(doc["title"] + doc["text"]) for doc in KNOWLEDGE]
 _IDF = _build_idf(_DOC_TOKENS)
 
 
@@ -53,7 +53,7 @@ def search(query: str, k: int = 3) -> list[Hit]:
     """按 IDF 加权命中数排序，返回前 k 条。"""
     if not query:
         return []
-    query_tokens = set(tokens(query))
+    query_tokens = set(_tokens(query))
 
     hits = []
     for doc, doc_tokens in zip(KNOWLEDGE, _DOC_TOKENS):
