@@ -9,6 +9,9 @@ from langgraph.graph import START, END
 import sqlite3
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+import os
+from pathlib import Path
+
 from app.paths import PROJECT_ROOT
 from app.graph.state import State
 from app.graph.nodes import classify, reply, handoff, route, tools, ticket_confirm, route_after_tools
@@ -16,8 +19,13 @@ from app.graph.nodes import classify, reply, handoff, route, tools, ticket_confi
 # 短期记忆
 # checkpoint = InMemorySaver()
 # 连接数据库checkpoints.db  sqlite3有self.setup() 有threading.Lock保证check_same_thread=False安全
-check_db_connect = sqlite3.connect(PROJECT_ROOT / "checkpoints.db", check_same_thread=False)
-checkpoint = SqliteSaver(check_db_connect)
+CHECKPOINT_DB = PROJECT_ROOT / "checkpoints.db"
+def get_checkpointer(db_path: Path | None = None) -> SqliteSaver:
+    # 三级回退：显式参数优先；没有参数就看环境变量；都没有才用默认的checkpoints.db
+    db = Path(db_path or os.environ.get("GFC_CHECKPOINT_DB") or CHECKPOINT_DB)
+    conn = sqlite3.connect(db, check_same_thread=False, timeout=10)
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return SqliteSaver(conn)
 
 
 # 图构建
@@ -42,7 +50,7 @@ def build_graph():
     builder.add_edge("handoff", END)
     builder.add_edge("ticket_confirm", END)
     # 编译图
-    graph = builder.compile(checkpointer=checkpoint)
+    graph = builder.compile(checkpointer=get_checkpointer())
     return graph
 
 # 记忆需要带cfg = {"configurable": {"thread_id": "u01"}}
