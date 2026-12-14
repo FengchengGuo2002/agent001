@@ -93,6 +93,15 @@ def ticket_confirm(state: State, config: RunnableConfig) -> dict:
     return {"messages": [AIMessage(content=f"这个请求之前提交过，单号 {ticket_id}。")]}
 
 
+def _not_provided(args: dict, text: str) -> list[str]:
+    """参数里出现、但用户原话中没有的字符串值（长度 ≥3 才算，避免误伤短词）。"""
+    return [
+        value
+        for value in args.values()
+        if isinstance(value, str) and len(value) >= 3 and value not in text
+    ]
+
+
 # 工具调用
 def tools(state:State) -> dict:
     tool_messages = state["messages"][-1]
@@ -102,10 +111,15 @@ def tools(state:State) -> dict:
         if tool_fn is None:
             content = f"没有名为{tool["name"]}的工具，不要编造工具名"
         else:
-            try:
-                content = tool_fn.invoke(tool["args"])
-            except Exception as e:
-                content = f"工具调用失败：{type(e).__name__}: {e}"
+            # 判断模型有没有伪造单号
+            missing = _not_provided(tool["args"], user_text(state))
+            if missing and tool["name"] in {"get_order", "track_logistics", "check_after_sales"}:
+                content = f"参数 {missing} 未在用户消息中出现，先向用户确认，不要猜测"
+            else:
+                try:
+                    content = tool_fn.invoke(tool["args"])
+                except Exception as e:
+                    content = f"工具调用失败：{type(e).__name__}: {e}"
 
         result.append(ToolMessage(content=content, tool_call_id=tool["id"], name=tool["name"]))
     return {"messages":result}
