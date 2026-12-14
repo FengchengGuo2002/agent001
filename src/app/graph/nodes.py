@@ -22,7 +22,10 @@ llm_router = llm.with_structured_output(Intent)
 # 意图识别节点
 def classify(state:State) -> dict:
     messages = [SystemMessage(ROUTER_PROMPT), state["messages"][-1]]
-    result = llm_router.invoke(messages)
+    try:
+        result = llm_router.invoke(messages)
+    except Exception:
+        return {"intent": "unknown"}
     return {"intent": result.intent}
 
 
@@ -31,7 +34,10 @@ def reply(state:State) -> dict:
     specific = INTENT_PROMPTS.get(intent, "")
     prompt = SYSTEM_PROMPT + (f"\n\n{specific}" if specific else "")
     messages = [SystemMessage(prompt), *window_messages(state["messages"])]
-    answer = llm_with_tools.invoke(messages)
+    try:
+        answer = llm_with_tools.invoke(messages)
+    except Exception:
+        answer = AIMessage(content="系统暂时繁忙，请稍后再试。")
     return {"messages": [answer]}
 
 
@@ -47,9 +53,12 @@ def route(state:State) -> str:
 
 
 # 客服节点
-def handoff(state: State) -> dict:
+def handoff(state: State, config: RunnableConfig) -> dict:
     decision = detect_handoff(state.get("intent"), user_text(state), tool_outputs(state))
     human_reply = interrupt({"reason":decision.reason, "user_text":user_text(state)})
+    thread_id = config["configurable"]["thread_id"]
+    summary = f"转人工（{decision.reason}）：{user_text(state)}"
+    create_ticket(f"{thread_id}:handoff:{decision.reason}", thread_id, "other", summary)
     return {"messages": [AIMessage(content=human_reply)]}
 
 
