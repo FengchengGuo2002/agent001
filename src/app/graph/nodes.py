@@ -42,9 +42,6 @@ def route(state:State) -> str:
         return "handoff"
     route_messages = state["messages"][-1]
     if isinstance(route_messages, AIMessage) and route_messages.tool_calls:
-        for call in route_messages.tool_calls:
-            if call["name"] == "prepare_ticket":
-                return "ticket_confirm"
         return "tools"
     return END
 
@@ -58,11 +55,22 @@ def handoff(state: State) -> dict:
 
 # 建单确认节点：模型只准备，不落库；用户确认后才写工单
 def ticket_confirm(state: State, config: RunnableConfig) -> dict:
-    tool_messages = state["messages"][-1]
+    # tools 执行完后最后一条是 ToolMessage，往前找发起调用的 AI 消息
+    request = None
+    for message in reversed(state["messages"]):
+        if isinstance(message, ToolMessage):
+            continue
+        if isinstance(message, AIMessage):
+            request = message
+        break
+
     prepare_call = None
-    for call in tool_messages.tool_calls:
-        if call["name"] == "prepare_ticket":
-            prepare_call = call
+    if request is not None:
+        for call in request.tool_calls:
+            if call["name"] == "prepare_ticket":
+                prepare_call = call
+    if prepare_call is None:
+        return {"messages": [AIMessage(content="建单信息不全，请重新说明。")]}
 
     draft = prepare_call["args"]
 
@@ -73,10 +81,7 @@ def ticket_confirm(state: State, config: RunnableConfig) -> dict:
     })
 
     if not approved:
-        return {"messages":[
-            ToolMessage(content="用户取消", tool_call_id=prepare_call["id"]),
-            AIMessage(content="已取消，没有提交工单。"),
-        ]}
+        return {"messages": [AIMessage(content="已取消，没有提交工单。")]}
 
     thread_id = config["configurable"]["thread_id"]
     digest = hashlib.md5(draft["summary"].encode()).hexdigest()[:8]
@@ -84,14 +89,8 @@ def ticket_confirm(state: State, config: RunnableConfig) -> dict:
     ticket_id, created = create_ticket(idempotency_key, thread_id, draft["category"], draft["summary"])
 
     if created:
-        content = f"已提交，工单号 {ticket_id}。"
-    else:
-        content = f"这个请求之前提交过，单号 {ticket_id}。"
-
-    return {"messages":[
-        ToolMessage(content="已提交", tool_call_id=prepare_call["id"]),
-        AIMessage(content=content),
-    ]}
+        return {"messages": [AIMessage(content=f"已提交，工单号 {ticket_id}。")]}
+    return {"messages": [AIMessage(content=f"这个请求之前提交过，单号 {ticket_id}。")]}
 
 
 # 工具调用
@@ -112,3 +111,13 @@ def tools(state:State) -> dict:
     return {"messages":result}
 
 
+def route_after_tools(state:State) -> str:
+    for message in reversed(state["messages"]):
+        if isinstance(message, ToolMessage):
+            continue
+        if isinstance(message, AIMessage):
+            for call in message.tool_calls:
+                if call["name"] == "prepare_ticket":
+                    return "ticket_confirm"
+        return "reply"
+    return "reply"
