@@ -12,5 +12,9 @@ def test_track_logistics_known():
 
 def test_registry_exposes_all_tools():
     assert set(TOOLS_BY_NAME) == {
-        "get_order", "track_logistics", "check_after_sales", "search_knowledge",
+        "get_order",
+        "track_logistics",
+        "check_after_sales",
+        "search_knowledge",
+        "prepare_ticket",
     }
