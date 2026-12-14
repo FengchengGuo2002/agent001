@@ -29,17 +29,27 @@ def collect_tool_names(msgs: list) -> list[str]:
             names.append(t["name"])
     return names
 
-def run_case(case:dict) -> dict:
+def run_case(case: dict) -> dict:
     config = {
-        "configurable":{
+        "configurable": {
             "thread_id": f"eval-{uuid4().hex[:8]}",
             "recursion_limit": 10,
         }
     }
     out = graph.invoke({"messages": [HumanMessage(case["q"])]}, config)
     msgs = out["messages"]
+
+    #  收集本轮所有助手文本
+    answers = []
+    for message in reversed(msgs):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage) and message.content:
+            answers.append(message.content)
+    answers.reverse()
+
     return {
-        "answer": msgs[-1].content or "",
+        "answer": "\n".join(answers),
         "tools": collect_tool_names(msgs),
         "count": len(msgs),
     }
