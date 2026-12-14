@@ -2,6 +2,7 @@
 图节点
 """
 import hashlib
+from datetime import datetime
 
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.graph import END
@@ -43,9 +44,10 @@ def reply(state:State) -> dict:
 
 # 路由节点
 def route(state:State) -> str:
-    decision = detect_handoff(state.get("intent"), user_text(state), tool_outputs(state))
-    if decision.needed:
-        return "handoff"
+    if not state.get("waiting_human"):
+        decision = detect_handoff(state.get("intent"), user_text(state), tool_outputs(state))
+        if decision.needed:
+            return "handoff"
     route_messages = state["messages"][-1]
     if isinstance(route_messages, AIMessage) and route_messages.tool_calls:
         return "tools"
@@ -55,11 +57,17 @@ def route(state:State) -> str:
 # 客服节点
 def handoff(state: State, config: RunnableConfig) -> dict:
     decision = detect_handoff(state.get("intent"), user_text(state), tool_outputs(state))
-    human_reply = interrupt({"reason":decision.reason, "user_text":user_text(state)})
     thread_id = config["configurable"]["thread_id"]
-    summary = f"转人工（{decision.reason}）：{user_text(state)}"
+    text = user_text(state)
+    summary = f"转人工（{decision.reason}）：{text}"
     create_ticket(f"{thread_id}:handoff:{decision.reason}", thread_id, "other", summary)
-    return {"messages": [AIMessage(content=human_reply)]}
+    return {
+        "waiting_human": True,
+        "handoff_reason": decision.reason,
+        "handoff_text": text,
+        "waiting_since": datetime.now().isoformat(timespec="seconds"),
+        "messages": [AIMessage(content="已为您转接人工客服，请稍候。等待期间您可以继续提问。")],
+    }
 
 
 # 建单确认节点：模型只准备，不落库；用户确认后才写工单

@@ -11,6 +11,11 @@ IntentLabel = Literal["pre_sales", "order_status", "after_sales", "chitchat", "u
 class State(TypedDict):
     messages:Annotated[list[AnyMessage], add_messages]
     intent: IntentLabel
+    waiting_human: bool # 是否在等人工
+    handoff_reason: str # 转人工原因
+    handoff_text: str   # 当时用户原话
+    waiting_since: str  # 转人工时间
+    human_active: bool  # 人工是否已接管
 
 class Intent(BaseModel):
     intent: IntentLabel

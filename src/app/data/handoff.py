@@ -12,11 +12,13 @@ class HandoffDecision:
     needed: bool
     reason: str
 
+# 根据用户的话判断是否需要人工客服，原因是什么
 def detect_handoff(intent: str | None, user_text: str, tool_outputs: list[str]) -> HandoffDecision:
+    # 说话里明确要去客服
     for h in EXPLICIT_HINTS:
         if h in user_text:
             return HandoffDecision(True, "explicit")
-
+    # 说话里要求赔偿
     for h in COMPENSATION_HINTS:
         if h in user_text:
             return HandoffDecision(True, "compensation")
