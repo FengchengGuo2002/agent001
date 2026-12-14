@@ -6,8 +6,11 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from app.paths import PROJECT_ROOT
 
 DB = PROJECT_ROOT / "checkpoints.db"
-PREFIXES = ("intent-", "eval-", "diag-", "uid", "fresh","route","prompt", "test", "case", "tag", "mt", "both", "step", )
-
+PREFIXES = (
+    "eval-", "t6-", "ask-", "diag-", "as-", "kb-", "dbg-",
+    "handoff-", "normal-", "route-", "prompt-", "uid", "fresh",
+    "case-", "tag-", "mt-", "both-", "step-", "intent-",
+)
 def main() -> None:
     dry_run = "--yes" not in sys.argv
 

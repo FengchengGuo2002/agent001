@@ -25,3 +25,4 @@ graph.png
 scripts/test.py
 tickets.db*
 pytest-of-*/
+checkpoints-dev.db*
