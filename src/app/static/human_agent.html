@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>人工客服工作台</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; height: 100vh; display: flex; }
+  aside { width: 300px; border-right: 1px solid #ddd; padding: 12px; overflow-y: auto; }
+  aside h1 { font-size: 16px; margin: 0 0 8px; }
+  #list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .item { text-align: left; padding: 8px; border: 1px solid #ddd; border-radius: 6px; background: #fff; cursor: pointer; font-size: 13px; white-space: pre-wrap; }
+  .item.active { border-color: #888; background: #f2f2f2; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 80%; padding: 8px 10px; border-radius: 8px; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { align-self: flex-start; background: #eef2f7; }
+  .msg.agent { align-self: flex-end; background: #e3f6e8; }
+  .msg.sys { align-self: center; background: #fff7e0; font-size: 12px; }
+  .input-row { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #ddd; }
+  input[type=text] { flex: 1; padding: 8px; }
+  button { padding: 8px 12px; cursor: pointer; }
+</style>
+</head>
+<body>
+  <aside>
+    <h1>待人工会话</h1>
+    <button onclick="refresh()">刷新</button>
+    <div id="list"></div>
+  </aside>
+  <main>
+    <div id="messages"></div>
+    <div class="input-row">
+      <input id="input" type="text" placeholder="输入回复">
+      <button onclick="send()">发送回复</button>
+      <button onclick="endChat()">结束人工</button>
+    </div>
+  </main>
+<script>
+let selected = null;
+let busy = false;
+document.getElementById("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") send();
+});
+
+async function loadList() {
+  const res = await fetch("/handoff/pending");
+  if (!res.ok) {
+    document.getElementById("list").textContent = "加载失败：" + res.status;
+    return;
+  }
+  const items = await res.json();
+  const list = document.getElementById("list");
+    if (selected && !items.some((item) => item.thread_id === selected)) {
+    selected = null;
+    document.getElementById("messages").innerHTML = "";
+  }
+  list.innerHTML = "";
+  if (selected && !items.some((item) => item.thread_id === selected)) {
+    selected = null;
+    document.getElementById("messages").innerHTML = "";
+  }
+  if (items.length === 0) {
+    list.textContent = "暂无人工会话";
+  }
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.className = "item";
+    btn.dataset.threadId = item.thread_id;
+    if (item.thread_id === selected) btn.classList.add("active");
+    const status = item.human_active ? "服务中" : "等待接入";
+    btn.textContent = `${item.thread_id}\n${status} · ${item.reason} · ${item.user_text}`;
+    btn.onclick = () => select(item.thread_id);
+    list.appendChild(btn);
+  }
+  if (!selected && items.length > 0) {
+    await select(items[0].thread_id);
+  }
+}
+
+async function select(threadId) {
+  selected = threadId;
+  document.querySelectorAll(".item").forEach((b) => {
+    b.classList.toggle("active", b.dataset.threadId === threadId);
+  });
+  await loadMessages();
+}
+
+async function loadMessages() {
+  if (!selected) return;
+  const res = await fetch(`/threads/${selected}/messages`);
+  if (!res.ok) return;
+  const data = await res.json();
+  const box = document.getElementById("messages");
+  box.innerHTML = "";
+  for (const m of data.messages) {
+    const div = document.createElement("div");
+    div.className = "msg " + (m.role === "user" ? "user" : "agent");
+    div.textContent = m.content;
+    box.appendChild(div);
+  }
+    if (data.pending) {
+    const div = document.createElement("div");
+    div.className = "msg sys";
+    div.textContent = "该会话正在等待人工回复";
+    box.appendChild(div);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+async function send() {
+  const input = document.getElementById("input");
+  const text = input.value.trim();
+  if (!text || !selected) return;
+  input.value = "";
+  await fetch("/reply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ thread_id: selected, message: text }),
+  });
+  await refresh();
+}
+
+async function endChat() {
+  if (!selected) return;
+  const res = await fetch("/handoff/end", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ thread_id: selected }),
+  });
+  const data = await res.json();
+  if (!data.ok) return;
+  await refresh();
+}
+
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    await loadList();
+    await loadMessages();
+  } finally {
+    busy = false;
+  }
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
