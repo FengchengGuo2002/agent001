@@ -7,7 +7,9 @@ def main() -> None:
     graph = build_graph()
     # checkpoint_config = {"configurable": {"thread_id": "uid_01"}}
     print("===v1结构图===")
+
     print(graph.get_graph().draw_ascii())
+    print(graph.get_graph().draw_mermaid())
 
     # print ("===v2 第一次调用===")
     # out1 = graph.invoke({"messages": [HumanMessage("你好，你是谁")]}, config=checkpoint_config)

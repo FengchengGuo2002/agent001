@@ -1,73 +1,62 @@
 # 问题记录
 
-记录 I4–I7 期间实际踩过的坑。每条包含：现象、根因、修法、教训。
-按“谁的错”分类：模型行为、数据与契约、测试脚本、Git 与流程、环境、我的失误。
+所有问题按来源分类，每条统一给出：**位置 / 问题 / 后果 / 修法**。
+“已修”表示改动已落地；“待确认”表示需要先核实意图再决定是否改。
 
-## 一、模型行为
+## 一、模型行为（7 条）
 
-| 现象 | 根因 | 修法 |
-| --- | --- | --- |
-| S1 确认场景不挂起，模型回“我帮您建一张工单，可以吗？” | 模型把“建单前征得同意”做成文字回复，`tool_calls` 为空，`route` 直接走 END | 提示词写明“确认由系统完成，调用 `prepare_ticket` 后系统会自动弹确认，不要先在文字里问” |
-| 模型不调 `prepare_ticket`，只在文字里答应“我帮您提交” | 工具描述里留了“且信息足够时调用”的口子 | 去掉模糊限定，改为“只要用户表达退款/退货/换货/投诉/开票/要人工处理，就必须调用” |
-| 检索不到商品时编造“有自行车在售” | 提示词只说了“先检索”，没说“查不到怎么办” | pre_sales 加“检索不到就说没有查到相关商品，不要编造有货/在售”；铁律 1 补“库存与在售信息” |
-| 同一轮内把同一个工具调两次 | 模型“先查一次确认” | 提示词加“同一个问题只查一次，查到就据此回答” |
-| 追问订单号时模型凭空填 `A1001` | 模型对必填参数自行补值 | 保留执行层溯源校验：参数值不在用户消息里出现则拦截（I5 已入库做法） |
-| “超出/超过 7 天”措辞不稳导致断言失败 | 断言绑定单个词 | 断言改绑关键事实“7 天”，`must_not` 写完整短语 |
-| A9999 追问时模型先查了一次 | 契约与行为都合理，断言旧了 | 契约改 `expect_tools: ["get_order"]`、`max_tools: 1` |
+| 位置 | 问题 | 后果 | 修法 |
+| --- | --- | --- | --- |
+| `src/app/graph/prompts.py:28-31` | 模型把“建单前征得同意”做成文字提问“可以吗？” | `tool_calls` 为空，`route` 走 END，`ticket_confirm` 不执行，确认场景不挂起 | 已修：提示词写明“确认由系统完成，调用 `prepare_ticket` 后系统会自动弹确认，不要先在文字里问” |
+| `src/app/tools/tickets.py:10-11` | 工具描述留了“且信息足够时调用”的口子 | 模型选择用文字答应“我帮您提交”，不调工具 | 已修：改为“只要用户表达退款/退货/换货/投诉/开票/要人工处理，就必须调用” |
+| `src/app/graph/prompts.py:18`、`:47` | 只说“先检索”，没说“检索不到怎么办” | 模型编造“有自行车在售”这类不存在的商品 | 已修：加“检索不到就说没有查到相关商品，不要编造有货/在售” |
+| `src/app/graph/prompts.py:56` | 模型会为“确认”把同一工具调两次 | 重复查询、浪费一轮工具调用 | 已修：“同一个问题只查一次，工具返回结果后直接基于结果回答” |
+| `src/app/graph/nodes.py:98-112` | 参数溯源校验曾写在 `tools` 节点，重构后丢失 | 模型对必填参数自行补值（如凭空填 `A1001`）时不再被拦截 | 待确认：恢复“参数值必须出现在用户消息里”的校验，或下沉到工具层 |
+| `eval/golden.jsonl`（`after_sales_overdue`） | 断言绑定单个词“超出” | 模型说“超过 7 天”时假失败 | 已修：断言改绑关键事实“7 天”，`must_not` 写完整短语 |
+| `eval/golden.jsonl`（`ambiguous_id`） | 契约停留在“不调工具”的旧行为 | 模型合理调用一次 `get_order` 时假失败 | 已修：改 `expect_tools: ["get_order"]`、`max_tools: 1` |
 
-教训：**提示词的问题用提示词修；只有提示词修不动才进代码。** 每次“模型不听话”先问：它是不知道规则，还是知道了但算错？
+## 二、测试脚本（3 条）
 
-## 二、数据与契约
+| 位置 | 问题 | 后果 | 修法 |
+| --- | --- | --- | --- |
+| `scripts/step3_intent_reply_check.py` | `thread_id = f"intent-{i}"` 固定不变 | 两次运行共用线程，历史污染导致假通过（输出“刚才已查过”） | 已修：`f"intent-{i}-{run_id}"`，`run_id = uuid4().hex[:8]` |
+| `scripts/step6_ticket_check.py`（S4） | 取消场景依赖模型主动调工具 | 模型不调就没有挂起，验证的不是取消逻辑 | 已修：`graph.update_state(..., as_node="reply")` 构造带 `prepare_ticket` 调用的 AI 消息，确定性进入确认节点 |
+| `scripts/step*_check.py`（通用） | 用例之间共用线程或共用数据库 | 一条用例的行为影响下一条，失败原因难定位 | 每条用例独立 `thread_id`；需要落盘时用 `tmp_path` 指向临时库 |
 
-| 现象 | 根因 | 修法 |
-| --- | --- | --- |
-| `sqlite3.OperationalError: database is locked`（`tickets.py` 的 `commit()`） | 写锁竞争：残留进程或编辑器数据库预览占着写锁 | `connect(timeout=10)` + `PRAGMA journal_mode=WAL` + `PRAGMA busy_timeout=5000` |
-| eval 突然 `order_missing` FAIL | `golden.jsonl` 的断言是旧行为（期望 `unknown`），新提示词更合理 | 改契约而不是改回模型：`order_missing` 明确单号语义，新增 `ambiguous_id` |
-| `test_k_limits_results` 预期 `["K002"]` 实际 `['K002','P004']` | 凭猜写预期；根因是 `tokens()` 用了 `text` 而非 `rest`，单位数被重复切碎 | 逐行读源码 + 实跑输出；断言值必须来自实际输出 |
-| 幂等重复提交在同一线程测不出来 | 模型看到历史“已提交”就不再调工具 | 幂等压测放到数据层：同键再 `create_ticket`，断言返回原单号、`created=False`、审计 2 条 |
+## 三、会出错（6 条，当前代码里真实存在的缺陷）
 
-教训：**契约（golden）演化时要审一遍是不是“旧行为写死了”。** 断言值永远是实测的，不是想象的。
+| 位置 | 问题 | 后果 | 修法 |
+| --- | --- | --- | --- |
+| `src/app/graph/nodes.py:44-48` | 一轮里同时调 `check_after_sales` 和 `prepare_ticket` 时，`route` 见到 `prepare_ticket` 直接进 `ticket_confirm`，另一个调用没有 ToolMessage 回执 | 同一 `thread_id` 里用户再说一句话，下一次请求 400 | `route` 先判断有没有非 `prepare_ticket` 的调用，有就先走 `tools`，回填完下一轮再进确认 |
+| `src/app/data/tickets.py:92-108` | 幂等是“先查后插”，非原子 | 并发时第二个 INSERT 撞 `UNIQUE` 抛 `IntegrityError`，节点未捕获，直接 500 | `except sqlite3.IntegrityError:` 后重查一次，返回原单号 |
+| `src/app/data/tickets.py:59` | `sqlite3.connect(DB_PATH)` 没设 WAL 和 `busy_timeout`，默认 5 秒超时 | 两个进程同时写就 `database is locked`（I7 已发生过一次） | `connect(DB_PATH, timeout=10)` + `PRAGMA journal_mode=WAL` + `PRAGMA busy_timeout=5000` |
+| `src/app/graph/nodes.py:63-73` | `prepare_call` 可能是 `None`，`draft["category"]` 可能 KeyError | 手工构造状态或 `route` 改动后，节点抛 TypeError/KeyError 而不是给出提示 | 取值前判空，拿不到就返回“建单信息不全，请重新说明” |
+| `src/app/graph/build.py:19` | 模块级 `sqlite3.connect`，import 就建 `checkpoints.db` | 跑测试只要 import 就产生副作用文件；多进程各自持连接 | 改成函数内惰性创建 `get_checkpointer()` 并缓存 |
+| `src/app/graph/nodes.py:98-112` | 工具参数不做来源校验 | 模型可以给不存在的订单号、编造参数调用工具 | 恢复溯源校验：字符串参数长度 ≥3 且未出现在用户消息中则拒绝执行 |
 
-## 三、测试脚本
+## 四、会变脆（5 条，现在不炸但迟早出问题）
 
-| 现象 | 根因 | 修法 |
-| --- | --- | --- |
-| 九条意图用例中出现“刚才已查过” | `thread_id = f"intent-{i}"` 固定，两次运行共用线程，历史污染 | `f"intent-{i}-{run_id}"`，`run_id = uuid4().hex[:8]` |
-| S4 取消场景不挂起 | 依赖模型是否调工具，不可控 | `graph.update_state(..., as_node="reply")` 构造带 `prepare_ticket` 调用的 AI 消息，确定性地进入确认节点 |
-| 用例之间互相影响 | 共用线程/共用数据库 | 每条用例独立 `thread_id`；测试文件用 `tmp_path` 指向临时库 |
+| 位置 | 问题 | 后果 | 修法 |
+| --- | --- | --- | --- |
+| `src/app/tools/tickets.py:13` | `prepare_ticket` 的函数体永远不会执行（`route` 提前分流），返回值 `"PREPARED\|..."` 是死代码 | 一旦 `route` 漏判，模型会看到机器串并可能转述给用户 | 返回值改成人话，注释说明“正常路径不执行到这里” |
+| `src/app/config.py:16-18` | 三个字段任一缺失在 import 时抛 ValidationError，只显示 `Field required`，不指向 `.env`；`ENV_FILE = PROJECT_ROOT` 是死变量 | 新环境启动失败时，排查要从零猜路径 | 启动时显式检查 `.env` 是否存在并报完整路径；删除死变量 |
+| `src/app/llm.py:6-11` | 没设 `timeout` 和 `max_retries` | 网络抖一下，整轮对话直接失败 | `timeout=60, max_retries=2` |
+| `src/app/graph/context.py:34-39` | 按字符预算裁剪后，窗口里若没有 `HumanMessage`，只剥开头 `ToolMessage`，可能留下“带 `tool_calls` 却丢了回执”的 `AIMessage` | 下一次请求 400 | 裁剪时按“调用-回执”成对切，孤立的 `tool_calls` 一并丢弃 |
+| `src/app/graph/nodes.py:86-88` | 幂等键包含 `thread_id`，幂等域是“会话”而不是“用户意图” | 同一用户换个会话提交同一件事，会建第二张单 | 注释写明幂等域；若要求跨会话幂等，键里去掉 `thread_id` |
 
-教训：**脚本里凡是“预期由模型做的事”，都要问一句“它不做会怎样”。** 能构造状态的就构造，不要赌。
+## 五、agent 特有坑（10 条，2026-12-14 自检）
 
-## 四、Git 与流程
+| 位置 | 问题 | 后果 | 自检与修法 |
+| --- | --- | --- | --- |
+| `src/app/graph/nodes.py:97-111` | 工具返回文本原样写回 state，没有长度上限 | 检索命中长文档或异常堆栈时，上下文和费用一起膨胀 | 存在：在 `tools()` 写入前按字符截断，并加“已截断”标记 |
+| `src/app/graph/nodes.py:89`、`src/app/data/tickets.py:84` | `draft["category"]`、`draft["summary"]` 未校验就入库 | 模型给空串或超长摘要，脏数据进 tickets 表 | 存在：入库前校验 category 属于白名单、summary 非空且不超过 200 字 |
+| `src/app/graph/nodes.py:24` | 分类只送最后一条消息 | “那 A1002 呢”这类指代句缺少上文，被归为 unknown | 存在：送最后一条 + 上一条 AI 回复，或最近 2 轮 |
+| `src/app/graph/build.py:19` | 全局单连接，无并发保护 | 同一 `thread_id` 两个请求并发时，checkpoint 互相覆盖 | 存在：单用户场景可接受；上线需按 thread 加锁或由服务端串行 |
+| `src/app/graph/nodes.py:105-108` | 工具异常转成字符串回给模型，与正常结果同形 | 模型把“工具调用失败”当业务结论继续回答 | 部分：已有“工具调用失败：”前缀，还应在提示词加“看到该前缀就说查不到并转人工” |
+| `src/app/graph/build.py:45` | 未设置 `recursion_limit` | 模型反复调工具时抛 `GraphRecursionError`，未被捕获直接 500 | 存在：`invoke` 时传 `recursion_limit`，并在外层捕获该异常 |
+| `checkpoints.db`（`scripts/clean_checkpoints.py`） | 检查点只增不删 | 库体积随会话数线性增长，观测和备份变慢 | 存在：目前手动清理；上线前加按时间或前缀的定期清理 |
+| 多意图输入（如“我要退款，顺便查下物流”） | 模型通常只处理第一个意图 | 用户以为两件事都办了 | 存在：评测未覆盖；提示词要求逐项回应，或路由层拆意图 |
+| `src/app/tools/tickets.py:13` | `prepare_ticket` 返回 `PREPARED\|...` 机器串 | 模型可能把这串复述给用户 | 存在但低风险：确认流程会覆盖；可改成人话返回值 |
+| `src/app/tools/*.py`、`src/app/llm.py:6-11` | 工具与模型调用都没有超时 | 单次挂起拖住整个请求，没有重试机会 | 存在：模型加 `timeout=60, max_retries=2`；工具侧对网络类调用设超时 |
 
-| 现象 | 根因 | 修法 |
-| --- | --- | --- |
-| `checkpoints.db-wal`、`-shm` 被提交 | `.gitignore` 的 `checkpoints.db` 是精确匹配，`*.db-journal` 是旧模式，WAL 产物不匹配 | `.gitignore` 用 `checkpoints.db*`、`*.db-wal`、`*.db-shm`；已跟踪的用 `git rm --cached` |
-| 文件加进 `.gitignore` 后仍在跟踪 | `.gitignore` 只影响未跟踪文件 | `git rm --cached <file>` 再提交 |
-| `git pull --rebase` 报 “no tracking information” | 当前分支 `refactor/split-modules` 没有 upstream | 切回 `main` 拉取，再 `merge --no-ff` 后推送 |
-| 分支名拼错 `refactor/split-moudules` | 手误 | `git branch -m 旧名 新名` |
-| 推送被拒 `fetch first` | 远端有网页端改 README 的新提交 | `fetch` → `pull --rebase` → `push`；核对 `git diff --stat 分支 main` 只差预期文件后再删分支 |
-
-教训：**`.gitignore` 只防“以后”，不治“已经”。** 提交前跑 `git ls-files | Select-String "\.env|\.db|__pycache__"`。
-
-## 五、环境
-
-| 现象 | 根因 | 修法 |
-| --- | --- | --- |
-| `python eval\run_eval.py` 报 `ModuleNotFoundError: No module named 'app'` | 项目是 src layout，`app` 不在 sys.path | `python -m eval.run_eval`；或装成包 `uv sync --reinstall-package gfc-agent-001` |
-| `PROJECT_ROOT` 指错，读不到 `.env` / `golden.jsonl` | 两次都用了相对路径，且依赖启动 CWD | 统一 `PROJECT_ROOT = Path(__file__).resolve().parents[2]` |
-| `draw_ascii` 报 `ImportError` | 缺 `grandalf` | `uv add --dev grandalf` |
-
-教训：**凡是“文件在哪”，永远从 `__file__` 推，不信任 CWD。**
-
-## 六、我的失误（不改写，留着提醒）
-
-| 事故 | 性质 | 已改的做法 |
-| --- | --- | --- |
-| 未经同意直接改文件（`tickets.py`、`step6_ticket_check.py`、`README.md`） | 越界写操作 | 只读；改动以贴代码/命令形式交付，等“执行” |
-| 卡片里编造工具返回样例（“已超出 7 天”） | 凭印象写证据 | 样例一律从源码或实测输出里取 |
-| 回复里先写 S3 再自我纠正“S3 写错了” | 半成品交付 | 先推演跑一遍再发 |
-| 断言预期值凭猜测（`["K002"]`） | 用猜测替代事实 | 写在预期前先跑一次看真实输出 |
-| `.gitignore` 漏 `-wal/-shm` | 凭旧经验给规则 | 给规则前先确认文件的真实产物形态 |
-
-底线：**没有验证的事写“未验证”，没有依据的数字不写。**
+自检结论：10 条里 8 条在现有代码中真实存在，1 条部分存在，1 条低风险。按“会不会写错数据、会不会撑爆上下文”排序，优先修参数校验（第 2 条）和输出上限（第 1 条）。
