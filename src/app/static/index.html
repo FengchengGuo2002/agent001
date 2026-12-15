@@ -20,8 +20,6 @@
   .user { align-self: flex-end; background: #daf1ff; }
   /* 机器人消息：靠左、浅灰 */
   .bot { align-self: flex-start; background: #f2f2f2; }
-  /* 系统框（确认/人工回复）：居中、浅黄；内部控件横排可换行 */
-  .system { align-self: center; background: #fff8d6; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   /* 底部输入栏：输入框和按钮横排 */
   form { display: flex; gap: 8px; margin-top: 12px; }
   input[type=text] { flex: 1; padding: 8px; }
@@ -87,6 +85,7 @@ document.getElementById("form").onsubmit = async (e) => {
 }
 // 轮询人工回复；用消息 id 去重，只追加新的
 let shownHumanId = null;
+const mode = document.getElementById("mode");
 setInterval(async () => {
   const res = await fetch(`/threads/${threadId}/last`);
   const data = await res.json();
@@ -94,7 +93,9 @@ setInterval(async () => {
     shownHumanId = data.id;
     add("bot", "【人工客服】" + data.reply);
   }
-  document.getElementById("mode").textContent = data.human_active ? "人工服务中" : "";
+  const stateRes = await fetch(`/threads/${threadId}/messages`);
+  const state = await stateRes.json();
+  mode.textContent = state.human_active ? "人工服务中" : "";
 }, 2000);
 </script>
 </body>

@@ -1,5 +1,7 @@
 from app.tools.order import get_order, track_logistics
+from app.tools.human import request_human
 from app.tools.registry import TOOLS_BY_NAME
+from app.data import tickets
 
 def test_get_order_known():
     assert "已发货" in get_order.invoke({"order_id": "A1001"})
@@ -16,6 +18,17 @@ def test_registry_exposes_all_tools():
         "track_logistics",
         "check_after_sales",
         "search_knowledge",
-        "prepare_ticket",
-        "request_human"
+        "request_human",
     }
+
+
+def test_request_human_creates_ticket(tmp_path, monkeypatch):
+    monkeypatch.setattr(tickets, "DB_PATH", tmp_path / "tickets.db")
+
+    result = request_human.invoke({}, config={"configurable": {"thread_id": "u-test"}})
+
+    assert "转接人工客服" in result
+    rows = tickets.list_tickets()
+    assert len(rows) == 1
+    assert rows[0]["thread_id"] == "u-test"
+    assert rows[0]["category"] == "other"

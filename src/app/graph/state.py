@@ -38,22 +38,3 @@ def user_text(state: State) -> str:
         if isinstance(message, HumanMessage):
             return _as_text(message.content)
     return ""
-
-def tool_outputs(state: State) -> list[str]:
-    """本轮（最后一条用户消息之后）的工具返回文本。"""
-    messages = state["messages"]
-
-    # 找到最后一个HumanMessage拿后面的tool_outputs，防止拿到之前所有的
-    last_index = None
-    for index in range(len(messages) - 1, -1, -1):
-        if isinstance(messages[index], HumanMessage):
-            last_index = index
-            break
-    if last_index is None:
-        return []
-
-    outputs = []
-    for message in messages[last_index:]:
-        if isinstance(message, ToolMessage):
-            outputs.append(_as_text(message.content))
-    return outputs

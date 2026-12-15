@@ -1,7 +1,6 @@
 """
 图节点
 """
-import hashlib
 from datetime import datetime
 
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
@@ -11,7 +10,6 @@ from langchain_core.runnables import RunnableConfig
 from app.graph.state import Intent, State, user_text
 from app.llm import llm, llm_with_tools
 from app.tools.registry import TOOLS_BY_NAME
-from app.data.tickets import create_ticket
 from app.graph.prompts import ROUTER_PROMPT, SYSTEM_PROMPT, INTENT_PROMPTS
 from app.graph.context import window_messages
 
@@ -48,46 +46,19 @@ def route(state:State) -> str:
     return END
 
 
-# 客服节点
-def handoff(state: State, config: RunnableConfig) -> dict:
-    thread_id = config["configurable"]["thread_id"]
+# 转人工节点
+def handoff(state: State) -> dict:
     text = user_text(state)
 
-    # 找最近一条带 tool_calls 的 AI 消息，看模型是否准备过工单
-    request = None
+    reply = "已为您转接人工客服，请稍候。等待期间您可以继续提问。"
     for message in reversed(state["messages"]):
-        if isinstance(message, ToolMessage):
-            continue
-        if isinstance(message, AIMessage) and message.tool_calls:
-            request = message
-        break
-
-    prepare_call = None
-    if request is not None:
-        for call in request.tool_calls:
-            if call["name"] == "prepare_ticket":
-                prepare_call = call
-
-    if prepare_call is not None:
-        draft = prepare_call["args"]
-        digest = hashlib.md5(draft["summary"].encode()).hexdigest()[:8]
-        idempotency_key = f"{thread_id}:{draft['category']}:{digest}"
-        ticket_id, created = create_ticket(
-            idempotency_key, thread_id, draft["category"], draft["summary"]
-        )
-        if created:
-            reply = f"已为您提交工单 {ticket_id}，并转接人工客服，请稍候。"
-        else:
-            reply = f"这个请求之前提交过，单号 {ticket_id}。已为您转接人工客服，请稍候。"
-        reason = "ticket"
-    else:
-        create_ticket(f"{thread_id}:handoff", thread_id, "other", f"用户要求转人工：{text}")
-        reply = "已为您转接人工客服，请稍候。等待期间您可以继续提问。"
-        reason = "explicit"
+        if isinstance(message, ToolMessage) and message.name == "request_human":
+            reply = message.content
+            break
 
     return {
         "waiting_human": True,
-        "handoff_reason": reason,
+        "handoff_reason": "explicit",
         "handoff_text": text,
         "waiting_since": datetime.now().isoformat(timespec="seconds"),
         "human_active": False,
@@ -105,7 +76,7 @@ def _not_provided(args: dict, text: str) -> list[str]:
 
 
 # 工具调用
-def tools(state:State) -> dict:
+def tools(state:State, config: RunnableConfig) -> dict:
     tool_messages = state["messages"][-1]
     result = []
     for tool in tool_messages.tool_calls:
@@ -120,7 +91,7 @@ def tools(state:State) -> dict:
                 content = f"参数 {missing} 未在用户消息中出现，先向用户确认，不要猜测"
             else:
                 try:
-                    content = tool_fn.invoke(tool["args"])
+                    content = tool_fn.invoke(tool["args"], config=config)
                 except Exception as e:
                     content = f"工具调用失败：{type(e).__name__}: {e}"
 
@@ -134,7 +105,7 @@ def route_after_tools(state:State) -> str:
             continue
         if isinstance(message, AIMessage):
             for call in message.tool_calls:
-                if call["name"] in ("request_human", "prepare_ticket"):
+                if call["name"] == "request_human":
                     return "handoff"
         return "reply"
     return "reply"

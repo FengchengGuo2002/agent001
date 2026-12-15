@@ -2,7 +2,7 @@
 import pytest
 import sqlite3
 from app.data import tickets
-from app.data.tickets import count_events, create_ticket, get_ticket
+from app.data.tickets import count_events, create_ticket, get_ticket, list_tickets
 
 
 @pytest.fixture
@@ -49,6 +49,13 @@ def test_status_defaults_to_open(db):
     ticket_id, _ = create_ticket("k1", "u01", "refund", "退款没到账")
 
     assert get_ticket(ticket_id)["status"] == "open"
+
+
+def test_list_tickets_newest_first(db):
+    first_id, _ = create_ticket("k1", "u01", "refund", "退款没到账")
+    second_id, _ = create_ticket("k2", "u02", "logistics", "物流没动")
+
+    assert [item["ticket_id"] for item in list_tickets()] == [second_id, first_id]
 
 
 def test_duplicate_does_not_insert_second_row(db):

@@ -5,6 +5,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 
 from app.paths import PROJECT_ROOT
 from app.graph.build import build_graph
+from app.data.tickets import list_tickets
 
 app = FastAPI(title="GFC Agent 001")
 graph = build_graph()
@@ -50,6 +51,16 @@ def human_agent_page():
     return FileResponse(PROJECT_ROOT / "src" / "app" / "static" / "human_agent.html")
 
 
+@app.get("/tickets")
+def tickets() -> list[dict]:
+    items = list_tickets()
+    for item in items:
+        values = graph.get_state(_config(item["thread_id"])).values
+        item["waiting_human"] = bool(values.get("waiting_human"))
+        item["human_active"] = bool(values.get("human_active"))
+    return items
+
+
 @app.get("/handoff/pending")
 def handoff_pending() -> list[dict]:
     pending = []
@@ -87,7 +98,12 @@ def _visible_messages(state) -> list[dict]:
     for message in state.values.get("messages", []):
         if not message.content:
             continue
-        role = "user" if isinstance(message, HumanMessage) else "agent"
+        if isinstance(message, HumanMessage):
+            role = "user"
+        elif isinstance(message, AIMessage) and message.name == "human_agent":
+            role = "agent"
+        else:
+            continue
         items.append({"role": role, "content": message.content})
     return items
 

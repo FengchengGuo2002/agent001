@@ -124,6 +124,15 @@ def get_ticket(ticket_id: str) -> dict | None:
     return dict(zip(_TICKET_COLUMNS, row)) if row else None
 
 
+def list_tickets() -> list[dict]:
+    """按创建时间倒序列出全部工单（同一秒内按写入顺序倒序）。"""
+    with _connect() as conn:
+        rows = conn.execute(
+            f"SELECT {', '.join(_TICKET_COLUMNS)} FROM tickets ORDER BY created_at DESC, rowid DESC"
+        ).fetchall()
+    return [dict(zip(_TICKET_COLUMNS, row)) for row in rows]
+
+
 def count_events(ticket_id: str) -> int:
     """某张单的审计事件数，测试用它验证 created / duplicate_ignored 都落库了。"""
     with _connect() as conn:

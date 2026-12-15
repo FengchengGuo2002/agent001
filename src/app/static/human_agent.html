@@ -24,7 +24,7 @@
 </head>
 <body>
   <aside>
-    <h1>待人工会话</h1>
+    <h1>待人工会话（工单）</h1>
     <button onclick="refresh()">刷新</button>
     <div id="list"></div>
   </aside>
@@ -38,57 +38,57 @@
   </main>
 <script>
 let selected = null;
+let selectedThread = null;
 let busy = false;
 document.getElementById("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") send();
 });
 
 async function loadList() {
-  const res = await fetch("/handoff/pending");
+  const res = await fetch("/tickets");
   if (!res.ok) {
-    document.getElementById("list").textContent = "加载失败：" + res.status;
+    document.getElementById("list").textContent = "加载工单失败：" + res.status;
     return;
   }
-  const items = await res.json();
+  const all = await res.json();
+  const items = all.filter((item) => item.waiting_human || item.human_active);
   const list = document.getElementById("list");
-    if (selected && !items.some((item) => item.thread_id === selected)) {
+  if (selected && !items.some((item) => item.ticket_id === selected)) {
     selected = null;
+    selectedThread = null;
     document.getElementById("messages").innerHTML = "";
   }
   list.innerHTML = "";
-  if (selected && !items.some((item) => item.thread_id === selected)) {
-    selected = null;
-    document.getElementById("messages").innerHTML = "";
-  }
   if (items.length === 0) {
-    list.textContent = "暂无人工会话";
+    list.textContent = "暂无待人工工单";
   }
   for (const item of items) {
     const btn = document.createElement("button");
     btn.className = "item";
-    btn.dataset.threadId = item.thread_id;
-    if (item.thread_id === selected) btn.classList.add("active");
-    const status = item.human_active ? "服务中" : "等待接入";
-    btn.textContent = `${item.thread_id}\n${status} · ${item.reason} · ${item.user_text}`;
-    btn.onclick = () => select(item.thread_id);
+    btn.dataset.ticketId = item.ticket_id;
+    if (item.ticket_id === selected) btn.classList.add("active");
+    const session = item.human_active ? "服务中" : "等待接入";
+    btn.textContent = `${item.ticket_id} · ${item.category}\n${item.summary}\n工单：${item.status} · 会话：${session}\n${item.created_at}`;
+    btn.onclick = () => select(item.ticket_id, item.thread_id);
     list.appendChild(btn);
   }
   if (!selected && items.length > 0) {
-    await select(items[0].thread_id);
+    await select(items[0].ticket_id, items[0].thread_id);
   }
 }
 
-async function select(threadId) {
-  selected = threadId;
+async function select(ticketId, threadId) {
+  selected = ticketId;
+  selectedThread = threadId;
   document.querySelectorAll(".item").forEach((b) => {
-    b.classList.toggle("active", b.dataset.threadId === threadId);
+    b.classList.toggle("active", b.dataset.ticketId === ticketId);
   });
   await loadMessages();
 }
 
 async function loadMessages() {
-  if (!selected) return;
-  const res = await fetch(`/threads/${selected}/messages`);
+  if (!selectedThread) return;
+  const res = await fetch(`/threads/${selectedThread}/messages`);
   if (!res.ok) return;
   const data = await res.json();
   const box = document.getElementById("messages");
@@ -99,7 +99,7 @@ async function loadMessages() {
     div.textContent = m.content;
     box.appendChild(div);
   }
-    if (data.pending) {
+  if (data.pending) {
     const div = document.createElement("div");
     div.className = "msg sys";
     div.textContent = "该会话正在等待人工回复";
@@ -111,22 +111,22 @@ async function loadMessages() {
 async function send() {
   const input = document.getElementById("input");
   const text = input.value.trim();
-  if (!text || !selected) return;
+  if (!text || !selectedThread) return;
   input.value = "";
   await fetch("/reply", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ thread_id: selected, message: text }),
+    body: JSON.stringify({ thread_id: selectedThread, message: text }),
   });
   await refresh();
 }
 
 async function endChat() {
-  if (!selected) return;
+  if (!selectedThread) return;
   const res = await fetch("/handoff/end", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ thread_id: selected }),
+    body: JSON.stringify({ thread_id: selectedThread }),
   });
   const data = await res.json();
   if (!data.ok) return;
