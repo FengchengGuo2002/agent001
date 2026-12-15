@@ -5,7 +5,6 @@ import sys
 import uuid
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.types import Command
 from rich import print as rprint
 from rich.rule import Rule
 
@@ -38,69 +37,42 @@ def dump(messages: list, start: int) -> int:
     return len(messages)
 
 
-def ask_resume(value) -> Command:
-    if "question" in value:
-        answer = input("确认提交？(y/n)：").strip().lower() in {"y", "yes", "是"}
-    else:
-        answer = input("人工回复：")
-    return Command(resume=answer)
-
-
 def run_concise(graph, question: str, config: dict) -> None:
     result = graph.invoke({"messages": [HumanMessage(question)]}, config)
-    printed = dump(result["messages"], 0)
-
-    while "__interrupt__" in result:
-        value = result["__interrupt__"][0].value
-        rprint(Rule("挂起"))
-        rprint(value)
-        result = graph.invoke(ask_resume(value), config)
-        printed = dump(result["messages"], printed)
+    dump(result["messages"], 0)
 
 
 def run_raw(graph, question: str, config: dict) -> None:
-    payload = {"messages": [HumanMessage(question)]}
-    while True:
-        for chunk in graph.stream(payload, config, stream_mode="debug"):
-            kind = chunk["type"]
-            part = chunk["payload"]
+    for chunk in graph.stream(
+        {"messages": [HumanMessage(question)]}, config, stream_mode="debug"
+    ):
+        kind = chunk["type"]
+        part = chunk["payload"]
 
-            if kind == "checkpoint":
-                rprint(Rule(f"检查点 step={chunk['step']}"))
-                rprint({
-                    "next": part["next"],
-                    "intent": part["values"].get("intent"),
-                })
+        if kind == "checkpoint":
+            rprint(Rule(f"检查点 step={chunk['step']}"))
+            rprint({
+                "next": part["next"],
+                "intent": part["values"].get("intent"),
+            })
 
-            elif kind == "task":
-                rprint(Rule(f"节点 {part['name']} 开始"))
-                rprint({
-                    "triggers": part["triggers"],
-                    "input": part["input"],
-                })
+        elif kind == "task":
+            rprint(Rule(f"节点 {part['name']} 开始"))
+            rprint({
+                "triggers": part["triggers"],
+                "input": part["input"],
+            })
 
-            elif kind == "task_result":
-                rprint(Rule(f"节点 {part['name']} 结束"))
-                rprint({
-                    "result": part["result"],
-                    "interrupts": part["interrupts"],
-                })
-
-        state = graph.get_state(config)
-        rprint(Rule("状态摘要"))
-        rprint({"intent": state.values.get("intent"), "next": state.next})
-
-        value = None
-        for task in state.tasks:
-            for item in task.interrupts:
-                value = item.value
-                rprint(Rule("挂起 payload"))
-                rprint(value)
-        if value is None:
-            break
-        payload = ask_resume(value)
+        elif kind == "task_result":
+            rprint(Rule(f"节点 {part['name']} 结束"))
+            rprint({
+                "result": part["result"],
+                "interrupts": part["interrupts"],
+            })
 
     state = graph.get_state(config)
+    rprint(Rule("状态摘要"))
+    rprint({"intent": state.values.get("intent"), "next": state.next})
     rprint(Rule("全部消息（原始字段）"))
     for index, message in enumerate(state.values["messages"]):
         rprint(f"[bold]{index:02d}[/bold] {type(message).__name__}")

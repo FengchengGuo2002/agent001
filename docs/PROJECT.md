@@ -9,13 +9,13 @@
 ## 亮点
 
 - **图即架构**：4 个节点、2 个条件边，路由逻辑可画、可测、可回放。
-- **工具即触发**：转人工由工具触发——`request_human` 只在用户明确要求时调用，`prepare_ticket` 建单后直接转人工，不再有二次确认和 `interrupt` 流程。
+- **工具即触发**：转人工由工具触发——仅在用户明确要求时调用 `request_human`，该工具负责幂等创建工单并进入 `handoff` 节点，不再有单独的建单工具、二次确认和 `interrupt` 流程。
 - **人工接管状态机**：`waiting_human` / `human_active` 区分“等待接入”和“人工服务中”；等待期间 Agent 可继续答，人工回复后消息只入库不调模型，`/handoff/end` 结束人工服务后回到 Agent。
 - **写操作幂等**：工单按 `thread_id + category + md5(summary)` 去重，重复提交返回原单号，并写入 `ticket_events` 审计。
 - **规则与执行分离**：售后窗口判定是注入日期的纯函数，可用固定日期测边界，政策变更只改一处。
-- **评测闭环**：9 条真实对话用例覆盖工具选择、事实断言与禁止内容。
+- **评测闭环**：10 条真实对话用例覆盖工具选择、事实断言与禁止内容。
 - **可解释的检索**：字符 2-gram + 平滑 IDF，中文不依赖分词，命中带 `doc_id` 可追溯。
-- **全程可观测**：逐节点 `updates`、`get_state` 快照、`model_dump()` 全字段。
+- **全程可观测**：逐节点 `updates`、`get_state` 快照、`model_dump()` 全字段；可选接入 LangSmith trace。
 
 ## 能力一览
 
@@ -26,9 +26,8 @@
 | 物流跟踪 | `track_logistics` | 承运商、运单号、节点 |
 | 售后判定 | `check_after_sales` | 7 天无理由 / 30 天质量窗口，按签收日计算 |
 | 知识检索 | `search_knowledge` | 运费、退换、时效等平台规则，回复带 `[P001]` 引用 |
-| 工单 | `prepare_ticket` → `handoff` | 建单与转人工合并，幂等、审计 |
-| 转人工 | `request_human` → `handoff` | 仅用户明确要求时调用，创建 other 工单并进入人工队列 |
-| 人工接管 | `/reply`、`/handoff/end`、状态字段 | 人工回复后接管会话，结束后回到 Agent |
+| 工单与转人工 | `request_human` → `handoff` | 仅用户明确要求时调用；工具侧幂等创建 other 工单并审计，handoff 节点写人工状态并进入人工队列 |
+| 人工接管 | `/reply`、`/handoff/end`、状态字段 | 人工回复后接管会话，结束后回到 Agent；工作台左列按工单展示待人工会话 |
 | 多轮记忆 | `SqliteSaver` | 按 `thread_id` 持久化，进程重启不丢 |
 | Web 工作台 | FastAPI + 静态页 | 用户页 `/`，人工客服页 `/human-agent` |
 
@@ -54,6 +53,10 @@ uv sync
 OPENAI_API_KEY=sk-...
 OPENAI_BASE_URL=https://api.deepseek.com
 MODEL_NAME=deepseek-chat
+# 可选：LangSmith 追踪
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=...
+LANGSMITH_PROJECT=gfc-agent-001
 ```
 
 | 变量 | 必填 | 默认 | 说明 |
@@ -62,6 +65,9 @@ MODEL_NAME=deepseek-chat
 | `OPENAI_BASE_URL` | 是 | — | OpenAI 兼容地址 |
 | `MODEL_NAME` | 是 | — | 模型名，需支持工具调用 |
 | `GFC_CHECKPOINT_DB` | 否 | `checkpoints.db` | 会话库路径；脚本可用 `checkpoints-dev.db` 隔离 |
+| `LANGSMITH_TRACING` | 否 | — | 设为 `true` 开启 LangSmith 追踪 |
+| `LANGSMITH_API_KEY` | 否 | — | LangSmith 密钥（开启追踪时必填） |
+| `LANGSMITH_PROJECT` | 否 | 默认项目 | 追踪项目名，如 `gfc-agent-001` |
 
 ### 运行
 
@@ -77,12 +83,8 @@ uv run uvicorn app.api:app --reload --port 8000
 其它命令：
 
 ```bash
-# 单轮对话 + 全流程观测
+# 单轮对话 + 全流程观测（默认逐节点 updates，--raw 看原始 debug 分块）
 uv run python scripts/check_bug.py "我要退款，订单 A1004，东西有质量问题"
-
-# 看会话状态 / 线程列表
-uv run python scripts/inspect.py --threads
-uv run python scripts/inspect.py --thread u01 --full
 
 # 评测与测试
 uv run python eval/run_eval.py
@@ -99,7 +101,7 @@ src/app/
   tools/          # 适配层：@tool 薄包装 + registry（order / after_sales / knowledge / tickets / human）
   data/           # 业务数据与纯规则：orders / policies / tickets / knowledge
   rag/            # 检索：2-gram + 平滑 IDF
-  api.py          # FastAPI 接口：/chat /reply /handoff/end /handoff/pending 等
+  api.py          # FastAPI 接口：/chat /tickets /reply /handoff/end /handoff/pending 等
   static/         # index.html 用户聊天页、human_agent.html 人工工作台
   llm.py          # llm / llm_with_tools
   config.py       # pydantic-settings
@@ -139,7 +141,7 @@ flowchart TD
     reply -->|route：有 tool_calls| tools["tools 执行工具"]
     reply -->|route：END| E1([END])
     tools -->|route_after_tools：普通工具| reply
-    tools -->|route_after_tools：request_human / prepare_ticket| handoff["handoff 建单 / 转人工"]
+    tools -->|route_after_tools：request_human| handoff["handoff 转人工"]
     handoff --> E2([END])
 ```
 
@@ -149,8 +151,8 @@ flowchart TD
 | `reply` | 全局铁律 + 意图约束 + 窗口消息，带工具模型调用 | `messages` |
 | `route` | 有 `tool_calls` → `tools`，否则 `END` | — |
 | `tools` | 执行 `tool_calls`，参数溯源校验、异常降级为文本 | `messages` |
-| `route_after_tools` | 出现 `request_human` / `prepare_ticket` → `handoff`，否则 `reply` | — |
-| `handoff` | 幂等建单，设置转人工状态并回复 | `messages`、`waiting_human`、`handoff_reason`、`handoff_text`、`waiting_since`、`human_active` |
+| `route_after_tools` | 出现 `request_human` → `handoff`，否则 `reply` | — |
+| `handoff` | 设置转人工状态并回复（工单在 `request_human` 工具中幂等创建） | `messages`、`waiting_human`、`handoff_reason`、`handoff_text`、`waiting_since`、`human_active` |
 
 **转人工由工具触发**：路由层不再用关键词规则兜底。模型若不调用工具，就不会转接。
 
@@ -164,20 +166,20 @@ sequenceDiagram
     participant T as tools
     participant D as tickets
 
-    U->>G: 我要退款，订单 A1004，有质量问题
-    G->>M: classify → after_sales
-    G->>M: reply（铁律 + 售后规则 + 窗口）
-    M-->>G: tool_calls=[prepare_ticket]
-    G->>T: 执行 prepare_ticket
-    T-->>G: ToolMessage
+    U->>G: 我要转人工客服
+    G->>M: classify → after_sales（或对应意图）
+    G->>M: reply（铁律 + 意图规则 + 窗口）
+    M-->>G: tool_calls=[request_human]
+    G->>T: 执行 request_human
+    T->>D: create_ticket(幂等键 thread_id:handoff, category=other)
+    D-->>T: 单号 / 是否新建
+    T-->>G: ToolMessage（已为您转接人工客服…）
     G->>G: route_after_tools → handoff
-    G->>D: create_ticket(幂等键)
-    D-->>G: 单号 / 是否新建
-    G-->>U: 已提交工单 T...，并转接人工客服
+    G-->>U: 已为您转接人工客服，请稍候。等待期间您可以继续提问。
     Note over G: waiting_human=True，进入人工队列
 ```
 
-用户明确要求转人工时，模型调用 `request_human`，`handoff` 节点创建 `other` 工单（幂等键 `f"{thread_id}:handoff"`），回复“已为您转接人工客服，请稍候。等待期间您可以继续提问。”。
+用户明确要求转人工时，模型调用 `request_human`，工具负责幂等创建 `other` 工单（幂等键 `f"{thread_id}:handoff"`），随后 `handoff` 节点只写人工等待状态并回复。
 
 ### 人工接管时序
 
@@ -228,6 +230,7 @@ sequenceDiagram
 - `handoff` 节点负责置 `waiting_human=True`、`human_active=False`。
 - `/reply` 追加 `AIMessage(name="human_agent")`，置 `waiting_human=False`、`human_active=True`。
 - `/handoff/end` 置 `human_active=False` 并追加“人工服务已结束，已转回智能助手。”。
+- `/tickets` 返回全部工单并附带 `waiting_human` / `human_active`，人工工作台左列只显示处于待人工/服务中状态的工单，点击后按 `thread_id` 加载会话。
 - `/handoff/pending` 返回所有 `waiting_human` 或 `human_active` 的会话；`/threads/{id}/messages` 仅在这两种状态下返回消息。
 
 ### 工具层只做适配
@@ -269,7 +272,7 @@ judge_after_sales(order_id, today: date) -> str
 
 ```bash
 uv run pytest -q                 # 单元测试
-uv run python eval/run_eval.py   # 9 条行为评测（最近一次 9/9：2026-12-14，dev 库，转人工改版前）
+uv run python eval/run_eval.py   # 10 条行为评测（最近一次 10/10：2026-12-15，dev 库）
 ```
 
 评测默认写 `checkpoints.db`；不想污染主库时用独立库跑：
@@ -292,6 +295,7 @@ uv run python eval/run_eval.py
 | 7 | A1001 能退货吗（未签收） | `check_after_sales` | 含“尚未签收” |
 | 8 | 运费多少、满多少包邮 | `search_knowledge` | 含“99”与“8” |
 | 9 | 你们卖自行车吗 | `search_knowledge` | 不得编造“有货/现货/可以下单” |
+| 10 | 我要退款，订单 A1004，东西有质量问题 | `get_order`、`check_after_sales` | 先给订单信息，不得直接建单/转接 |
 
 字段：`id / q / expect_tools / must / must_not / max_tools`。`must` 支持字符串或“任一命中”列表；断言匹配原始回复文本，所以选子串稳定的短语。
 
@@ -305,9 +309,10 @@ uv run python eval/run_eval.py
 
 | 工具 | 用途 |
 | --- | --- |
-| `scripts/check_bug.py` | 单轮全流程：逐节点 `updates`、工具调用、消息全字段（人工接管改版前的交互逻辑可能仍保留 interrupt 处理） |
-| `scripts/inspect.py` | 图结构、线程列表、单线程状态、全量消息 |
+| `scripts/check_bug.py` | 单轮全流程：`invoke` 结果、逐节点 `updates`、工具调用、消息全字段；`--raw` 看原始 `stream_mode="debug"` 分块 |
 | `docs/TROUBLESHOOTING.md` | 踩坑记录与踩坑经历 |
+
+LangSmith 追踪为可选项：在 `.env` 配置 `LANGSMITH_TRACING`、`LANGSMITH_API_KEY`、`LANGSMITH_PROJECT`，`src/app/config.py` 的 `load_dotenv` 会在导入时加载，LangChain 自动上报链路。
 
 调试口诀：先看 `finish_reason`（`stop` 而未调工具，多是提示词问题），再看 `tool_calls`（有没有、参数对不对），最后看 `tool_outputs`（回执内容是否被模型误读）。
 
@@ -317,7 +322,6 @@ uv run python eval/run_eval.py
 - `checkpoints.db` 只增不减，需定期清理；脚本流量建议走 `checkpoints-dev.db`。
 - 模型行为存在概率性：同一输入可能一次调工具、一次用文字答；评测需多次运行确认。
 - 转人工只由工具触发后，模型若只回文字“已转人工”而不调用 `request_human`，不会真的转接（依赖提示词约束）。
-- `prompts.py` 中仍有与新口径冲突的旧句子：`SYSTEM_PROMPT` 第 52 行“并建议转人工”、第 54 行“情绪激烈直接告知可以转人工”，与“只有明确要求才调用 `request_human`”不一致，待清理。
 - 历史验收脚本（`scripts/step5_handoff_check.py`、`scripts/step6_ticket_check.py`）仍停留在 `interrupt` / `Command(resume)` 旧流程，待更新。
 - 未显式设 `recursion_limit`、工具无超时、无 token 预算。
 - SQLite 单写者，并发上来需换 PostgreSQL；多进程同一库需谨慎。
@@ -333,12 +337,12 @@ uv run python eval/run_eval.py
 | I5 | 售后与政策判定 | ✅ |
 | I6 | 工单与人工接管（工具触发） | ✅ |
 | I7 | 转人工联动、参数溯源校验、异常兜底 | ✅ |
-| I8 | FastAPI + 前端 + 人工工作台 | 🚧（SSE / trace 待做） |
+| I8 | FastAPI + 前端 + 人工工作台 | 🚧（SSE 流式待做） |
 
 ## FAQ
 
 **Q：为什么工单不需要 `interrupt` 二次确认？**
-A：人工客服接管本身就是一次人工确认；建单后再二次确认属于重复确认，且 `interrupt` 让“工具触发、节点落状态”的流程复杂化。现在 `prepare_ticket` 直接建单并转人工，幂等键防重复。
+A：人工客服接管本身就是一次人工确认；建单后再二次确认属于重复确认，且 `interrupt` 让“工具触发、节点落状态”的流程复杂化。现在工单由 `request_human` 在转人工时直接创建，幂等键防重复，没有单独的建单工具。
 
 **Q：为什么转人工不用关键词规则兜底？**
 A：多条入口会互相打架（路由先判转人工会跳过工具执行、留下无回执的 `tool_calls` 导致下一轮 400）。统一成工具触发后，转人工意图由模型判断、由节点落状态，流程唯一。

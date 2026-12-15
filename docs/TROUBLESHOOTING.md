@@ -3,7 +3,7 @@
 所有问题按来源分类，每条统一给出：**位置 / 问题 / 后果 / 修法**。
 “已修”表示改动已落地；“待确认”表示需要先核实意图再决定是否改。
 
-> **2026-12-15 更新**：人工客服已改为工具触发（`request_human` / `prepare_ticket`），建单不再走 `ticket_confirm` 与 `interrupt`，转人工改为 `handoff` 节点写状态并进入人工队列。第一～五节保留当时的排查记录，其中涉及 `ticket_confirm`、`interrupt`、`/resume`、`detect_handoff` 关键词兜底的描述属于历史版本；本次改动的来龙去脉见第六节。
+> **2026-12-15 更新**：人工客服已改为工具触发，并进一步简化为只保留 `request_human`：由它在转人工时幂等创建工单，`prepare_ticket` 工具已删除；建单不走 `ticket_confirm` 与 `interrupt`，转人工由 `handoff` 节点写状态并进入人工队列。第一～五节保留当时的排查记录，其中涉及 `prepare_ticket`、`ticket_confirm`、`interrupt`、`/resume`、`detect_handoff` 关键词兜底的描述属于历史版本；本次改动的来龙去脉见第六节。
 
 ## 一、模型行为（7 条）
 
@@ -78,11 +78,12 @@
 1. 起初把“用户明确要求转人工”和“投诉/补偿/超期”都当作自动转人工条件；
 2. 后来改成只响应明确要求，新增 `request_human` 工具；
 3. 期间还讨论过 `prepare_ticket → ticket_confirm` 与 `request_human → handoff` 的先后优先级，用户提出人工客服应放最后；
-4. 最终定稿：建单不需要二次确认，`prepare_ticket` 建单和转人工合并到 `handoff` 节点；`request_human` 只在用户明确要求时调用；两者都进入人工接管（`waiting_human=True`）；等待期间 Agent 仍可回答；人工回复（`/reply`）后 `human_active=True` 接管，`/chat` 只把用户消息写入 checkpoint、不调模型；`/handoff/end` 结束人工服务回到 Agent。`ticket_confirm`、`/resume`、`detect_handoff` 关键词兜底随之删除。
+4. 最终定稿：建单不需要二次确认，转人工统一由 `request_human` 工具触发并由该工具幂等创建 other 工单，`handoff` 节点只负责写人工状态并回复；`prepare_ticket` 建单工具已删除。等待期间 Agent 仍可回答；人工回复（`/reply`）后 `human_active=True` 接管，`/chat` 只把用户消息写入 checkpoint、不调模型；`/handoff/end` 结束人工服务回到 Agent。`ticket_confirm`、`/resume`、`detect_handoff` 关键词兜底也随之删除。
 
 **根因与教训**
 
 - 根因不是某一处代码写错，而是一开始没有先定义清楚人工客服的角色与边界：触发条件（谁发起）、状态机（等待/接管/结束）、数据归属（工单归属、幂等键）、确认机制（系统还是模型、要不要 `interrupt`）。没写下来就直接写代码，导致一个功能在路由规则和工具两种入口之间来回摇摆。
 - 教训：新增领域能力前先在文档里写清“触发条件 / 状态机 / 数据归属 / 边界”，再动代码；一次只引入一种机制，不要在路由规则和工具之间做双入口。
-- 现在 `README.md`、`docs/PROJECT.md` 已按工具触发 + `waiting_human` / `human_active` 状态机的实现同步。第一～五节里的 `ticket_confirm`、`interrupt`、`/resume`、`detect_handoff` 描述仅作当时排查记录保留，不代表当前实现。
-- 仍待清理的尾巴：`src/app/graph/prompts.py` 第 52 行“并建议转人工”、第 54 行“情绪激烈直接告知可以转人工”与“只有明确要求才调用 `request_human`”口径冲突；历史验收脚本 `scripts/step5_handoff_check.py`、`scripts/step6_ticket_check.py` 仍停留在 `interrupt` / `Command(resume)` 旧流程，待更新。
+- 现在 `README.md`、`docs/PROJECT.md` 已按工具触发 + `waiting_human` / `human_active` 状态机的实现同步（转人工只保留 `request_human`，工单在该工具内创建）。第一～五节里的 `prepare_ticket`、`ticket_confirm`、`interrupt`、`/resume`、`detect_handoff` 描述仅作当时排查记录保留，不代表当前实现。
+- 已清理的口径冲突：`src/app/graph/prompts.py` 第 54 行原为“情绪激烈……直接告知可以转人工”，已改为“情绪激烈时先安抚并给出查询结果，不要因为情绪激动就主动转人工或建单；用户明确要求时才调用 `request_human`”，与第 53 行“只有明确要求才调用工具”一致。
+- 仍待清理的尾巴：历史验收脚本 `scripts/step5_handoff_check.py`、`scripts/step6_ticket_check.py` 仍停留在 `interrupt` / `Command(resume)` 旧流程，待更新。

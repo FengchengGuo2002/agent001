@@ -12,17 +12,14 @@ wheels/
 
 # 运行时产物
 checkpoints.db*
+checkpoints-dev.db*
+tickets.db*
 *.db-wal
 *.db-shm
 *.db-journal
 graph.png
+pytest-of-*/
 
 # IDE
 .idea/
 .vscode/
-
-# test
-scripts/test.py
-tickets.db*
-pytest-of-*/
-checkpoints-dev.db*
