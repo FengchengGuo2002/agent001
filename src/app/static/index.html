@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<!-- 上面两行：声明文档类型 + 字符编码，防止中文乱码 -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 上面两行：声明文档类型 + 字符编码 + 移动端适配 -->
 <title>GFC Agent 001</title>
 <style>
   /* CSS：只管外观，不影响逻辑 */
@@ -15,14 +16,16 @@
     display: flex; flex-direction: column; gap: 8px;
   }
   /* 消息气泡的公共样式 */
-  .msg { padding: 8px 10px; border-radius: 8px; max-width: 80%; white-space: pre-wrap; }
+  .msg { padding: 8px 10px; border-radius: 8px; max-width: 80%; white-space: pre-wrap; word-break: break-word; }
   /* 用户消息：靠右、浅蓝 */
   .user { align-self: flex-end; background: #daf1ff; }
   /* 机器人消息：靠左、浅灰 */
   .bot { align-self: flex-start; background: #f2f2f2; }
+  /* 系统提示（错误、状态）：居中、浅黄 */
+  .system { align-self: center; background: #fff7e0; font-size: 12px; }
   /* 底部输入栏：输入框和按钮横排 */
   form { display: flex; gap: 8px; margin-top: 12px; }
-  input[type=text] { flex: 1; padding: 8px; }
+  input[type=text] { flex: 1; min-width: 0; padding: 8px; }
   button { padding: 8px 12px; cursor: pointer; }
 </style>
 </head>
@@ -33,19 +36,40 @@
   <div id="log"></div>
   <form id="form">
     <input id="input" type="text" autocomplete="off" placeholder="例如：帮我查下 A1001 的订单状态">
-    <button>发送</button>
+    <button id="send">发送</button>
   </form>
 
 <script>
 // ===== 会话号：刷新页面后继续沿用同一个 =====
 // 后端用 thread_id 区分会话，和 Swagger 里手填的 thread_id 作用相同
-// crypto.randomUUID() 生成随机 UUID，截前 8 位够用
-let threadId = localStorage.getItem("threadId");
-if (!threadId) {
-  threadId = "web-" + crypto.randomUUID().slice(0, 8);
-  localStorage.setItem("threadId", threadId);
+// 生成随机会话号；部分手机浏览器在 HTTP 局域网地址下没有 crypto.randomUUID
+function newThreadId() {
+  const randomPart = window.crypto && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID().slice(0, 8)
+    : Math.random().toString(36).slice(2, 15).padEnd(8, "0").slice(0, 8);
+  return "web-" + randomPart;
 }
+
+// 隐私模式下 localStorage 可能抛异常，此时退化为当前页面内存中的会话号
+let threadId = null;
+try {
+  threadId = localStorage.getItem("threadId");
+} catch (e) {
+  threadId = null;
+}
+if (!threadId) {
+  threadId = newThreadId();
+  try {
+    localStorage.setItem("threadId", threadId);
+  } catch (e) {
+    // 不阻断页面继续使用
+  }
+}
+
 const log = document.getElementById("log");   // 拿到消息区元素
+const input = document.getElementById("input");
+const sendBtn = document.getElementById("send");
+const mode = document.getElementById("mode");
 
 
 // ===== 往消息区加一条消息 =====
@@ -68,57 +92,99 @@ async function post(url, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),                // 对象 → JSON 字符串
   });
+  if (!res.ok) {
+    throw new Error("请求失败：HTTP " + res.status);
+  }
   return res.json();                           // 响应 → 对象
 }
 
 
+// ===== 刷新当前会话的人工状态 =====
+async function refreshMode() {
+  const res = await fetch(`/threads/${threadId}/messages`);
+  if (!res.ok) return;
+  const state = await res.json();
+  if (state.human_active) mode.textContent = "人工服务中";
+  else if (state.pending) mode.textContent = "正在等待人工客服接入...";
+  else mode.textContent = "";
+}
+
+
 // ===== 发送按钮的点击处理 =====
+let sending = false;
+
 document.getElementById("form").onsubmit = async (e) => {
   e.preventDefault();                          // 阻止表单默认行为（刷新页面）
 
-  const input = document.getElementById("input");
   const text = input.value.trim();
-  if (!text) return;                           // 空内容不发
+  if (!text || sending) return;                // 空内容或上一次还没返回不发
 
+  sending = true;
+  sendBtn.disabled = true;
   input.value = "";                            // 清空输入框
   add("user", text);                           // 先把用户消息显示出来
 
-  // POST /chat 返回 {reply}
-  const data = await post("/chat", { thread_id: threadId, message: text });
-  if (data.reply) add("bot", data.reply);
-}
+  try {
+    // POST /chat 返回 {reply}
+    const data = await post("/chat", { thread_id: threadId, message: text });
+    if (data.reply) add("bot", data.reply);
+  } catch (err) {
+    add("system", "发送失败：" + err.message + "，请检查服务是否在运行");
+  } finally {
+    sending = false;
+    sendBtn.disabled = false;
+  }
+};
+
+
 // ===== 刷新后恢复当前会话的历史消息 =====
 let shownHumanId = null;
-const mode = document.getElementById("mode");
 
 async function loadHistory() {
-  await post("/greet", { thread_id: threadId });
-  const res = await fetch(`/threads/${threadId}/history`);
-  const data = await res.json();
-  for (const message of data.messages) {
-    if (message.role === "user") add("user", message.content);
-    else if (message.role === "human") add("bot", "【人工客服】" + message.content);
-    else add("bot", message.content);
+  try {
+    await post("/greet", { thread_id: threadId });
+    const res = await fetch(`/threads/${threadId}/history`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    for (const message of data.messages) {
+      if (message.role === "user") add("user", message.content);
+      else if (message.role === "human") add("bot", "【人工客服】" + message.content);
+      else add("bot", message.content);
+    }
+    const lastRes = await fetch(`/threads/${threadId}/last`);
+    if (lastRes.ok) {
+      const last = await lastRes.json();
+      shownHumanId = last.id;
+    }
+    await refreshMode();
+  } catch (err) {
+    add("system", "加载会话失败：" + err.message);
   }
-  const lastRes = await fetch(`/threads/${threadId}/last`);
-  const last = await lastRes.json();
-  shownHumanId = last.id;
 }
 
+// 历史加载完成前先禁用输入，避免和欢迎语/历史消息顺序打架
+input.disabled = true;
+sendBtn.disabled = true;
+loadHistory().finally(() => {
+  input.disabled = false;
+  sendBtn.disabled = false;
+});
+
 // 轮询人工回复；用消息 id 去重，只追加新的
-loadHistory().then(() => {
-  setInterval(async () => {
+setInterval(async () => {
+  try {
     const res = await fetch(`/threads/${threadId}/last`);
+    if (!res.ok) return;
     const data = await res.json();
     if (data.id && data.id !== shownHumanId) {
       shownHumanId = data.id;
       add("bot", "【人工客服】" + data.reply);
     }
-    const stateRes = await fetch(`/threads/${threadId}/messages`);
-    const state = await stateRes.json();
-    mode.textContent = state.human_active ? "人工服务中" : "";
-  }, 2000);
-});
+    await refreshMode();
+  } catch (err) {
+    // 网络瞬断时忽略，下一次轮询再试
+  }
+}, 2000);
 </script>
 </body>
 </html>

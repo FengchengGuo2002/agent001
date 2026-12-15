@@ -68,13 +68,19 @@ def chat(req: ChatRequest) -> dict:
 @app.get("/")
 def index():
     """返回用户聊天页面。"""
-    return FileResponse(PROJECT_ROOT / "src" / "app" / "static" / "index.html")
+    return FileResponse(
+        PROJECT_ROOT / "src" / "app" / "static" / "index.html",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/human-agent")
 def human_agent_page():
     """返回人工客服工作台页面。"""
-    return FileResponse(PROJECT_ROOT / "src" / "app" / "static" / "human_agent.html")
+    return FileResponse(
+        PROJECT_ROOT / "src" / "app" / "static" / "human_agent.html",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/tickets")
@@ -99,7 +105,7 @@ def last_message(thread_id: str) -> dict:
 
 
 def _visible_messages(state) -> list[dict]:
-    # 人工工作台只看两类消息：用户消息、人工客服回复
+    """人工工作台只看两类消息：用户消息、人工客服回复"""
     items = []
     for message in state.values.get("messages", []):
         if not message.content:

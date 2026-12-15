@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>人工客服工作台</title>
 <style>
   * { box-sizing: border-box; }
@@ -18,8 +19,13 @@
   .msg.agent { align-self: flex-end; background: #e3f6e8; }
   .msg.sys { align-self: center; background: #fff7e0; font-size: 12px; }
   .input-row { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #ddd; }
-  input[type=text] { flex: 1; padding: 8px; }
+  input[type=text] { flex: 1; min-width: 0; padding: 8px; }
   button { padding: 8px 12px; cursor: pointer; }
+  @media (max-width: 700px) {
+    body { flex-direction: column; height: auto; min-height: 100vh; }
+    aside { width: 100%; max-height: 35vh; border-right: none; border-bottom: 1px solid #ddd; }
+    main { min-height: 60vh; }
+  }
 </style>
 </head>
 <body>
@@ -40,9 +46,22 @@
 let selected = null;
 let selectedThread = null;
 let busy = false;
+let sending = false;
+const input = document.getElementById("input");
+
 document.getElementById("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") send();
 });
+
+// 在消息区底部追加一条系统提示
+function showSys(text) {
+  const box = document.getElementById("messages");
+  const div = document.createElement("div");
+  div.className = "msg sys";
+  div.textContent = text;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
 
 async function loadList() {
   const res = await fetch("/tickets");
@@ -109,28 +128,46 @@ async function loadMessages() {
 }
 
 async function send() {
-  const input = document.getElementById("input");
   const text = input.value.trim();
-  if (!text || !selectedThread) return;
-  input.value = "";
-  await fetch("/reply", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ thread_id: selectedThread, message: text }),
-  });
-  await refresh();
+  if (!text || !selectedThread || sending) return;
+  sending = true;
+  try {
+    const res = await fetch("/reply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ thread_id: selectedThread, message: text }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showSys("发送失败：会话可能已结束或当前不可回复");
+      return;
+    }
+    input.value = "";
+    await refresh();
+  } catch (err) {
+    showSys("发送失败：" + err.message);
+  } finally {
+    sending = false;
+  }
 }
 
 async function endChat() {
   if (!selectedThread) return;
-  const res = await fetch("/handoff/end", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ thread_id: selectedThread }),
-  });
-  const data = await res.json();
-  if (!data.ok) return;
-  await refresh();
+  try {
+    const res = await fetch("/handoff/end", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ thread_id: selectedThread }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showSys("结束人工失败：会话可能已经结束");
+      return;
+    }
+    await refresh();
+  } catch (err) {
+    showSys("结束人工失败：" + err.message);
+  }
 }
 
 async function refresh() {
@@ -139,6 +176,9 @@ async function refresh() {
   try {
     await loadList();
     await loadMessages();
+  } catch (err) {
+    const list = document.getElementById("list");
+    list.textContent = "刷新失败：" + err.message;
   } finally {
     busy = false;
   }
