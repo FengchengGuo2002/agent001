@@ -8,10 +8,13 @@ import sqlite3
 from datetime import datetime
 from uuid import uuid4
 
+import os
+from pathlib import Path
 
 from app.paths import PROJECT_ROOT
 
-DB_PATH = PROJECT_ROOT / "tickets.db"
+# DB_PATH = PROJECT_ROOT / "tickets.db"
+DB_PATH = Path(os.environ.get("GFC_TICKETS_DB", PROJECT_ROOT / "tickets.db"))
 
 # 两张表：tickets 存“当前状态”，ticket_events 存“不可变日志”
 # IF NOT EXISTS 让建表语句可以每次连接都执行，不需要单独的初始化步骤

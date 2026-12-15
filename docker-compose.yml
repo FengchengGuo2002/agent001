@@ -1,0 +1,16 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      GFC_CHECKPOINT_DB: /app/data/checkpoints.db
+      GFC_TICKETS_DB: /app/data/tickets.db
+    volumes:
+      - agent_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  agent_data:

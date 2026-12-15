@@ -31,7 +31,10 @@
 </head>
 <body>
   <!-- 页面骨架：标题、消息区、输入表单 -->
-  <h1>电商客服 Agent</h1>
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <h1 style="margin:0">电商客服 Agent</h1>
+    <button id="new-chat" type="button">新对话</button>
+  </div>
   <div id="mode"></div>
   <div id="log"></div>
   <form id="form">
@@ -162,13 +165,36 @@ async function loadHistory() {
   }
 }
 
-// 历史加载完成前先禁用输入，避免和欢迎语/历史消息顺序打架
-input.disabled = true;
-sendBtn.disabled = true;
-loadHistory().finally(() => {
-  input.disabled = false;
-  sendBtn.disabled = false;
-});
+const newChatBtn = document.getElementById("new-chat");
+
+// 历史加载完成前禁用输入，避免和欢迎语/历史消息顺序打架
+async function startConversation() {
+  input.disabled = true;
+  sendBtn.disabled = true;
+  newChatBtn.disabled = true;
+  log.innerHTML = "";
+  mode.textContent = "";
+  shownHumanId = null;
+  try {
+    await loadHistory();
+  } finally {
+    input.disabled = false;
+    sendBtn.disabled = false;
+    newChatBtn.disabled = false;
+  }
+}
+
+newChatBtn.onclick = () => {
+  if (sending || input.disabled) return;
+  threadId = newThreadId();
+  try {
+    localStorage.setItem("threadId", threadId);
+  } catch (e) {
+  }
+  startConversation();
+};
+
+startConversation();
 
 // 轮询人工回复；用消息 id 去重，只追加新的
 setInterval(async () => {

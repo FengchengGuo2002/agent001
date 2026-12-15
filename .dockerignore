@@ -1,0 +1,16 @@
+.venv
+.git
+.gitignore
+.env
+__pycache__
+*.pyc
+*.db
+*.db-*
+.pytest_cache
+.idea
+.vscode
+tests
+eval
+scripts
+docs
+graph.png

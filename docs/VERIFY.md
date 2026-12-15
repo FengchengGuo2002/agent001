@@ -1,8 +1,18 @@
-# 项目启动与验证流程
+# 服务启动与验证
 
-## 1. 启动
+本文档统一记录本地启动、Docker 启动与关闭命令，以及启动后的功能验证流程。
 
-在项目根目录新开一个终端：
+## 1. 环境前提
+
+- 项目根目录：`D:\code\GFC_Agent_001`
+- 本地运行：Python 3.12、uv
+- 根目录 `.env` 已填写 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`MODEL_NAME`（不要提交到 Git）
+- Docker 运行：Docker Desktop 已启动，且 `docker version` 能同时看到 Client 和 Server 两段
+- 容器持久化需要 `src/app/data/tickets.py` 支持 `GFC_TICKETS_DB`，`build.py` 已支持 `GFC_CHECKPOINT_DB`
+
+## 2. 方式一：本地启动
+
+在项目根目录新开终端：
 
 ```powershell
 $env:GFC_CHECKPOINT_DB = "checkpoints-dev.db"
@@ -11,17 +21,88 @@ uv run uvicorn app.api:app --reload --port 8000
 
 说明：
 
-- `GFC_CHECKPOINT_DB` 只把会话 checkpoint 指向 dev 库。
-- `tickets.db` 仍使用默认文件，验证过程会往 `tickets.db` 写入真实工单记录。
-- 启动成功后会显示 `Uvicorn running on http://127.0.0.1:8000`。
+- `GFC_CHECKPOINT_DB` 把会话 checkpoint 指向 dev 库，避免污染主库。
+- `tickets.db` 默认仍使用根目录的 `tickets.db`；如需隔离工单库，可额外设置 `$env:GFC_TICKETS_DB = "tickets-dev.db"`。
+- 启动成功后终端会显示 `Uvicorn running on http://127.0.0.1:8000`。
+- 停止服务：终端按 `Ctrl+C`。
 
-浏览器打开：
+## 3. 方式二：Docker 启动与关闭
+
+### 3.1 首次准备
+
+确认根目录存在 `Dockerfile`、`.dockerignore`、`docker-compose.yml`，并且 `.env` 已填写（只通过 `env_file` 注入容器，不进镜像）。
+
+确认 Docker Desktop 已启动，然后检查：
+
+```powershell
+docker version
+docker run --rm hello-world
+```
+
+`docker version` 必须包含 Server 段；如果报 `npipe:////./pipe/dockerDesktopLinuxEngine` 找不到，说明 Docker Desktop 还没启动，先打开它并等待引擎进入 Running 状态。
+
+### 3.2 构建与启动
+
+```powershell
+docker compose build
+docker compose up -d
+```
+
+查看状态和日志：
+
+```powershell
+docker compose ps
+docker compose logs -f web
+```
+
+看到 `Uvicorn running on http://0.0.0.0:8000` 后即可访问页面。
+
+### 3.3 常用操作
+
+```powershell
+# 重启容器
+docker compose restart
+
+# 停止并删除容器（数据卷保留）
+docker compose down
+
+# 改代码后重新构建并启动
+docker compose up -d --build
+
+# 停止并删除数据卷（会清空 checkpoints.db 和 tickets.db，慎用）
+docker compose down -v
+```
+
+说明：
+
+- 数据卷 `agent_data` 挂载到容器的 `/app/data`，保存 `checkpoints.db` 和 `tickets.db`；
+- `docker compose down` 不会删除数据，只有 `down -v` 才会删除数据卷；
+- 容器内不开启 `--reload`，使用单 worker 运行。
+
+### 3.4 Docker 网络排查
+
+如果构建时出现网络超时：
+
+1. 在 Docker Desktop 中配置代理：Settings → Resources → Proxies → Manual proxy configuration，填写本机代理地址，Apply & Restart；
+2. 或者配置镜像加速器：Settings → Docker Engine 的 `registry-mirrors`；
+3. 检查 WSL 状态：
+
+```powershell
+wsl --status
+wsl --shutdown
+docker context ls
+docker context use desktop-linux
+```
+
+4. 用 `docker run --rm hello-world` 验证容器网络正常后再重新构建。
+
+## 4. 访问地址
 
 - 用户聊天页：<http://127.0.0.1:8000/>
 - 人工工作台：<http://127.0.0.1:8000/human-agent>
 - Swagger：<http://127.0.0.1:8000/docs>
 
-## 2. 功能验证
+## 5. 功能验证
 
 ### A. 普通对话与工具
 
@@ -66,4 +147,4 @@ uv run python eval/run_eval.py
 - [ ] pytest 全部通过
 - [ ] 评测输出 `10/10 通过`
 
-验证完成后按 `Ctrl+C` 停止服务。
+验证完成后按 `Ctrl+C` 停止本地服务；Docker 服务用 `docker compose down` 停止。
