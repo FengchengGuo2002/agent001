@@ -87,3 +87,53 @@
 - 现在 `README.md`、`docs/PROJECT.md` 已按工具触发 + `waiting_human` / `human_active` 状态机的实现同步（转人工只保留 `request_human`，工单在该工具内创建）。第一～五节里的 `prepare_ticket`、`ticket_confirm`、`interrupt`、`/resume`、`detect_handoff` 描述仅作当时排查记录保留，不代表当前实现。
 - 已清理的口径冲突：`src/app/graph/prompts.py` 第 54 行原为“情绪激烈……直接告知可以转人工”，已改为“情绪激烈时先安抚并给出查询结果，不要因为情绪激动就主动转人工或建单；用户明确要求时才调用 `request_human`”，与第 53 行“只有明确要求才调用工具”一致。
 - 仍待清理的尾巴：历史验收脚本 `scripts/step5_handoff_check.py`、`scripts/step6_ticket_check.py` 仍停留在 `interrupt` / `Command(resume)` 旧流程，待更新。
+
+## 七、当前状态补充（API 拆分与前端收口）
+
+### API 分层
+
+已把原来的单文件 `src/app/api.py` 拆成：
+
+- `src/app/api.py`：只创建 `FastAPI` app 并 `include_router`；
+- `src/app/deps.py`：共享 `graph = build_graph()` 与 `config_for(thread_id)`；
+- `src/app/schemas.py`：四个请求模型；
+- `src/app/routers/agent.py`：`/greet`、`/chat`、`/`、`/threads/{id}/last`、`/threads/{id}/history`；
+- `src/app/routers/human.py`：`/human-agent`、`/tickets`、`/threads/{id}/messages`、`/reply`、`/handoff/end`。
+
+路由 URL 全部保持不变，启动入口仍是 `app.api:app`；两侧路由共用 `deps.graph`，`/handoff/pending` 已不再存在，人工工作台改为调用 `/tickets` 后在前端过滤 `waiting_human || human_active`。
+
+### 人工工作台消息显示
+
+`human.py` 的 `_visible_messages` 现在返回三类消息：用户（`role="user"`）、智能客服（`role="bot"`）、人工客服（`role="human"`），只过滤 `ToolMessage` 和空内容消息；`human_agent.html` 用不同样式和 `[用户] / [智能客服] / [人工客服]` 标签展示，人工可看到转接前用户与智能客服的完整对话。
+
+### 工单状态与幂等
+
+- `request_human` 使用幂等键 `f"{thread_id}:handoff"`，重复申请复用原工单；原工单为 `closed` 时重新打开为 `open`；
+- `/reply` 将工单从 `open` 推进到 `processing`；
+- `/handoff/end` 将工单推进到 `closed`；
+- `ticket_events` 会记录 `created`、`duplicate_ignored`、`status_changed`；
+- `get_ticket` / `list_tickets` / `get_ticket_by_thread` 返回字段不再包含 `idempotency_key`（数据库列保留）；
+- 仍有限制：`category` 固定 `other`，`summary` 固定“用户要求转人工客服”；`create_ticket` 先查后插非原子，SQLite 并发写入尚未加 WAL / `busy_timeout`。
+
+### 前端问题与修复
+
+- 手机通过 HTTP 局域网 IP 访问时没有 `crypto.randomUUID`：`index.html` 增加 `Math.random` 兜底，`localStorage` 读写加 try/catch；
+- 请求失败/发送中/刷新失败增加页面提示，发送按钮防重复点击；
+- 两个 HTML 页面返回 `Cache-Control: no-store`，改版后不再长期命中旧缓存；但 Docker 静态文件仍在镜像中，改完必须 `docker compose up -d --build`；
+- 用户页新增“新对话”按钮：生成新 `thread_id` 写回 `localStorage`，清空消息区并重新 `/greet` + `/history`；
+- 人工工作台增加移动端布局、错误提示、消息角色标签与失败重试保护。
+
+### Docker
+
+根目录新增 `Dockerfile`、`docker-compose.yml`、`.dockerignore`：
+
+- `.env` 只通过 `env_file` 注入，不打进镜像；
+- 数据卷 `agent_data` 挂载到 `/app/data`，通过 `GFC_CHECKPOINT_DB=/app/data/checkpoints.db`、`GFC_TICKETS_DB=/app/data/tickets.db` 持久化；
+- `docker compose down` 保留数据，`docker compose down -v` 才清空数据卷；
+- 改代码后必须重建镜像，`restart` 不会更新 COPY 进镜像的静态文件和代码。
+
+### 仍遗留
+
+- SSE 流式 `/chat/stream` 尚未实现；
+- 历史脚本 `scripts/step5_handoff_check.py`、`scripts/step6_ticket_check.py` 仍引用旧的 `interrupt` / `prepare_ticket` 流程；
+- 详见 `docs/PROJECT.md`“已知限制”。
