@@ -17,4 +17,5 @@ def test_registry_exposes_all_tools():
         "check_after_sales",
         "search_knowledge",
         "prepare_ticket",
+        "request_human"
     }

@@ -2,7 +2,6 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from langchain_core.messages import HumanMessage, AIMessage
-from langgraph.types import Command
 
 from app.paths import PROJECT_ROOT
 from app.graph.build import build_graph
@@ -13,10 +12,6 @@ graph = build_graph()
 class ChatRequest(BaseModel):            # Post  /chat：agent回复
     thread_id: str
     message: str
-
-class ConfirmRequest(BaseModel):          # POST /resume：工单确认的恢复
-    thread_id: str
-    value: bool | str
 
 class HumanReplyRequest(BaseModel):       # POST /reply：人工客服发来的回复
     thread_id: str
@@ -31,11 +26,7 @@ def _config(thread_id: str) -> dict:
 
 
 def _format(result: dict) -> dict:
-    interrupts = result.get("__interrupt__")
-    if interrupts:
-        return {"reply": None, "interrupt": interrupts[0].value}
-    last = result["messages"][-1]
-    return {"reply": last.content, "interrupt": None}
+    return {"reply": result["messages"][-1].content}
 
 
 @app.post("/chat")
@@ -44,15 +35,10 @@ def chat(req: ChatRequest) -> dict:
     state = graph.get_state(config)
     if state.values.get("human_active"):
         graph.update_state(config, {"messages": [HumanMessage(req.message)]})
-        return {"reply": None, "interrupt": None}
+        return {"reply": None}
     result = graph.invoke({"messages": [HumanMessage(req.message)]}, config)
     return _format(result)
 
-
-@app.post("/resume")
-def resume(req: ConfirmRequest) -> dict:
-    result = graph.invoke(Command(resume=req.value), _config(req.thread_id))
-    return _format(result)
 
 @app.get("/")
 def index():

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from app.paths import PROJECT_ROOT
 from app.graph.state import State
-from app.graph.nodes import classify, reply, handoff, route, tools, ticket_confirm, route_after_tools
+from app.graph.nodes import classify, reply, handoff, route, tools, route_after_tools
 
 # 短期记忆
 # checkpoint = InMemorySaver()
@@ -36,19 +36,17 @@ def build_graph():
     builder.add_node("classify", classify)
     builder.add_node("reply", reply)
     builder.add_node("handoff", handoff)
-    builder.add_node("ticket_confirm", ticket_confirm)
     builder.add_node("tools", tools)
     builder.add_edge(START, "classify")
     builder.add_edge("classify", "reply")
     builder.add_conditional_edges(
-        "reply", route, ["tools", "handoff", END]
+        "reply", route, ["tools", END]
     )
     builder.add_conditional_edges(
         "tools",
-        route_after_tools, ["reply", "ticket_confirm"]
+        route_after_tools, ["reply", "handoff"]
     )
     builder.add_edge("handoff", END)
-    builder.add_edge("ticket_confirm", END)
     # 编译图
     graph = builder.compile(checkpointer=get_checkpointer())
     return graph

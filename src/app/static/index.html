@@ -70,37 +70,6 @@ async function post(url, body) {
 }
 
 
-// ===== 显示后端返回的 interrupt（挂起点）=====
-// interrupt 有两种形状，决定画什么控件
-function showInterrupt(interrupt) {
-  const box = document.createElement("div");
-  box.className = "msg system";
-  box.textContent = `${interrupt.question} 分类=${interrupt.category} 摘要=${interrupt.summary}`;
-
-  const yes = document.createElement("button");
-  yes.textContent = "确认";
-  const no = document.createElement("button");
-  no.textContent = "取消";
-  yes.onclick = () => { box.remove(); resume(true); };
-  no.onclick = () => { box.remove(); resume(false); };
-  box.append(yes, no);
-
-  log.appendChild(box);
-  log.scrollTop = log.scrollHeight;
-}
-
-// ===== 调用 /resume 让挂起的图继续跑 =====
-// value: true/false（工单确认）或 "文本"（人工回复）
-async function resume(value) {
-  const data = await post("/resume", { thread_id: threadId, value });
-  if (data.interrupt) {                        // 可能又挂起（比如连续两次确认）
-    showInterrupt(data.interrupt);
-    return;
-  }
-  add("bot", data.reply ?? "");                // 正常结束 → 显示机器人回复
-}
-
-
 // ===== 发送按钮的点击处理 =====
 document.getElementById("form").onsubmit = async (e) => {
   e.preventDefault();                          // 阻止表单默认行为（刷新页面）
@@ -112,14 +81,10 @@ document.getElementById("form").onsubmit = async (e) => {
   input.value = "";                            // 清空输入框
   add("user", text);                           // 先把用户消息显示出来
 
-  // POST /chat 返回 {reply, interrupt}
+  // POST /chat 返回 {reply}
   const data = await post("/chat", { thread_id: threadId, message: text });
-  if (data.interrupt) {                        // 需要用户确认或转人工
-    showInterrupt(data.interrupt);
-    return;
-  }
-    if (data.reply) add("bot", data.reply);
-};
+  if (data.reply) add("bot", data.reply);
+}
 // 轮询人工回复；用消息 id 去重，只追加新的
 let shownHumanId = null;
 setInterval(async () => {
