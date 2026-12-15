@@ -3,7 +3,7 @@ import pytest
 import sqlite3
 from app.data import tickets
 from app.data.tickets import count_events, create_ticket, get_ticket, list_tickets
-
+from app.data.tickets import update_ticket_status
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
@@ -65,3 +65,23 @@ def test_duplicate_does_not_insert_second_row(db):
     with sqlite3.connect(db) as conn:
         count = conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0]
     assert count == 1
+
+
+def test_status_transitions_and_log(db):
+    ticket_id, _ = create_ticket("k1", "u01", "refund", "退款没到账")
+
+    update_ticket_status(ticket_id, "processing")
+    update_ticket_status(ticket_id, "processing")
+    assert get_ticket(ticket_id)["status"] == "processing"
+    assert count_events(ticket_id) == 2
+
+    update_ticket_status(ticket_id, "closed")
+    assert get_ticket(ticket_id)["status"] == "closed"
+    assert count_events(ticket_id) == 3
+
+
+def test_ticket_dicts_hide_idempotency_key(db):
+    ticket_id, _ = create_ticket("k1", "u01", "refund", "退款没到账")
+
+    assert "idempotency_key" not in get_ticket(ticket_id)
+    assert "idempotency_key" not in list_tickets()[0]

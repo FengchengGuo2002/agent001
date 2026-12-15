@@ -32,3 +32,17 @@ def test_request_human_creates_ticket(tmp_path, monkeypatch):
     assert len(rows) == 1
     assert rows[0]["thread_id"] == "u-test"
     assert rows[0]["category"] == "other"
+
+
+def test_request_human_reopens_closed_ticket(tmp_path, monkeypatch):
+    monkeypatch.setattr(tickets, "DB_PATH", tmp_path / "tickets.db")
+
+    request_human.invoke({}, config={"configurable": {"thread_id": "u-test"}})
+    row = tickets.list_tickets()[0]
+    tickets.update_ticket_status(row["ticket_id"], "closed")
+
+    request_human.invoke({}, config={"configurable": {"thread_id": "u-test"}})
+
+    rows = tickets.list_tickets()
+    assert len(rows) == 1
+    assert rows[0]["status"] == "open"

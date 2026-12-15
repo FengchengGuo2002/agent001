@@ -1,7 +1,6 @@
 """工单存储层。
 
 职责边界：这里只负责“把一张单写进去、按单号读出来”，
-不判断“该不该建单”——那是图上确认节点的职责。
 这样幂等和审计可以用单元测试锁死，不需要调用模型。
 """
 from contextlib import contextmanager
@@ -109,7 +108,7 @@ def create_ticket(
 
 
 _TICKET_COLUMNS = (
-    "ticket_id", "idempotency_key", "thread_id",
+    "ticket_id", "thread_id",
     "category", "summary", "status", "created_at",
 )
 
@@ -140,3 +139,28 @@ def count_events(ticket_id: str) -> int:
             "SELECT COUNT(*) FROM ticket_events WHERE ticket_id = ?", (ticket_id,)
         ).fetchone()
     return row[0]
+
+def get_ticket_by_thread(thread_id: str) -> dict | None:
+    """按会话 ID 查最新一张工单；没有返回 None。"""
+    with _connect() as conn:
+        row = conn.execute(
+            f"SELECT {', '.join(_TICKET_COLUMNS)} FROM tickets "
+            "WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (thread_id,),
+        ).fetchone()
+    return dict(zip(_TICKET_COLUMNS, row)) if row else None
+
+
+def update_ticket_status(ticket_id: str, status: str) -> None:
+    """更新工单状态，并写一条 status_changed 审计事件。"""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT status FROM tickets WHERE ticket_id = ?", (ticket_id,)
+        ).fetchone()
+        if row is None or row[0] == status:
+            return
+        conn.execute(
+            "UPDATE tickets SET status = ? WHERE ticket_id = ?",
+            (status, ticket_id),
+        )
+        _log(conn, ticket_id, "status_changed", f"status={status}")

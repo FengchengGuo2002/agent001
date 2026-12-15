@@ -37,10 +37,14 @@
   </form>
 
 <script>
-// ===== 会话号：每次刷新页面生成一个新的 =====
+// ===== 会话号：刷新页面后继续沿用同一个 =====
 // 后端用 thread_id 区分会话，和 Swagger 里手填的 thread_id 作用相同
 // crypto.randomUUID() 生成随机 UUID，截前 8 位够用
-const threadId = "web-" + crypto.randomUUID().slice(0, 8);
+let threadId = localStorage.getItem("threadId");
+if (!threadId) {
+  threadId = "web-" + crypto.randomUUID().slice(0, 8);
+  localStorage.setItem("threadId", threadId);
+}
 const log = document.getElementById("log");   // 拿到消息区元素
 
 
@@ -83,20 +87,38 @@ document.getElementById("form").onsubmit = async (e) => {
   const data = await post("/chat", { thread_id: threadId, message: text });
   if (data.reply) add("bot", data.reply);
 }
-// 轮询人工回复；用消息 id 去重，只追加新的
+// ===== 刷新后恢复当前会话的历史消息 =====
 let shownHumanId = null;
 const mode = document.getElementById("mode");
-setInterval(async () => {
-  const res = await fetch(`/threads/${threadId}/last`);
+
+async function loadHistory() {
+  await post("/greet", { thread_id: threadId });
+  const res = await fetch(`/threads/${threadId}/history`);
   const data = await res.json();
-  if (data.id && data.id !== shownHumanId) {
-    shownHumanId = data.id;
-    add("bot", "【人工客服】" + data.reply);
+  for (const message of data.messages) {
+    if (message.role === "user") add("user", message.content);
+    else if (message.role === "human") add("bot", "【人工客服】" + message.content);
+    else add("bot", message.content);
   }
-  const stateRes = await fetch(`/threads/${threadId}/messages`);
-  const state = await stateRes.json();
-  mode.textContent = state.human_active ? "人工服务中" : "";
-}, 2000);
+  const lastRes = await fetch(`/threads/${threadId}/last`);
+  const last = await lastRes.json();
+  shownHumanId = last.id;
+}
+
+// 轮询人工回复；用消息 id 去重，只追加新的
+loadHistory().then(() => {
+  setInterval(async () => {
+    const res = await fetch(`/threads/${threadId}/last`);
+    const data = await res.json();
+    if (data.id && data.id !== shownHumanId) {
+      shownHumanId = data.id;
+      add("bot", "【人工客服】" + data.reply);
+    }
+    const stateRes = await fetch(`/threads/${threadId}/messages`);
+    const state = await stateRes.json();
+    mode.textContent = state.human_active ? "人工服务中" : "";
+  }, 2000);
+});
 </script>
 </body>
 </html>
