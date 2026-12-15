@@ -102,6 +102,45 @@ async function post(url, body) {
 }
 
 
+// ===== 流式对话：逐段读取后端发来的 SSE =====
+async function streamChat(body, onEvent) {
+  const res = await fetch("/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error("请求失败：HTTP " + res.status);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    buffer = buffer.replace(/\r\n/g, "\n");
+
+    let end = buffer.indexOf("\n\n");
+    while (end !== -1) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        const text = line.slice(5).trim();
+        if (!text) continue;
+        onEvent(JSON.parse(text));
+      }
+      end = buffer.indexOf("\n\n");
+    }
+  }
+}
+
+
 // ===== 刷新当前会话的人工状态 =====
 async function refreshMode() {
   const res = await fetch(`/threads/${threadId}/messages`);
@@ -127,10 +166,23 @@ document.getElementById("form").onsubmit = async (e) => {
   input.value = "";                            // 清空输入框
   add("user", text);                           // 先把用户消息显示出来
 
+  let botDiv = null;                           // 本轮回复的所有片段拼进同一个气泡
+
   try {
-    // POST /chat 返回 {reply}
-    const data = await post("/chat", { thread_id: threadId, message: text });
-    if (data.reply) add("bot", data.reply);
+    await streamChat({ thread_id: threadId, message: text }, (event) => {
+      if (event.type === "message") {
+        if (!event.content) return;
+        if (!botDiv) {
+          botDiv = document.createElement("div");
+          botDiv.className = "msg bot";
+          log.appendChild(botDiv);
+        }
+        botDiv.textContent += event.content;
+        log.scrollTop = log.scrollHeight;
+      } else if (event.type === "error") {
+        add("system", event.message || "系统暂时繁忙，请稍后重试。");
+      }
+    });
   } catch (err) {
     add("system", "发送失败：" + err.message + "，请检查服务是否在运行");
   } finally {
