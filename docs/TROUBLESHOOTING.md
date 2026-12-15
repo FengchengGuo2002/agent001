@@ -3,6 +3,8 @@
 所有问题按来源分类，每条统一给出：**位置 / 问题 / 后果 / 修法**。
 “已修”表示改动已落地；“待确认”表示需要先核实意图再决定是否改。
 
+> **2026-12-15 更新**：人工客服已改为工具触发（`request_human` / `prepare_ticket`），建单不再走 `ticket_confirm` 与 `interrupt`，转人工改为 `handoff` 节点写状态并进入人工队列。第一～五节保留当时的排查记录，其中涉及 `ticket_confirm`、`interrupt`、`/resume`、`detect_handoff` 关键词兜底的描述属于历史版本；本次改动的来龙去脉见第六节。
+
 ## 一、模型行为（7 条）
 
 | 位置 | 问题 | 后果 | 修法 |
@@ -60,3 +62,27 @@
 | `src/app/tools/*.py`、`src/app/llm.py:6-11` | 工具与模型调用都没有超时 | 单次挂起拖住整个请求，没有重试机会 | 存在：模型加 `timeout=60, max_retries=2`；工具侧对网络类调用设超时 |
 
 自检结论：10 条里 8 条在现有代码中真实存在，1 条部分存在，1 条低风险。按“会不会写错数据、会不会撑爆上下文”排序，优先修参数校验（第 2 条）和输出上限（第 1 条）。
+
+## 六、踩坑经历：人工客服定位的摸索（2026-12-15）
+
+这一段记录本文档里最大的一次返工。背景是**摸索期**：人工客服这一块一开始没有规划好具体定位——它到底是“模型答不了时的自动兜底”，还是“用户可主动请求的服务”？工单归谁建？建单要不要用户确认？确认由谁发起？等待人工和人工接管期间谁来回答？这些问题没先想清楚就写代码，结果触发方式、状态字段、提示词、前端、测试反复改。
+
+**走过的弯路**
+
+1. **最早：关键词规则 + `interrupt` 挂起**。`route` 在 `reply` 之后用 `detect_handoff` 按关键词/补偿/超期判断是否转人工，命中则进入 `handoff` 节点 `interrupt` 挂起，人工回复用 `Command(resume=...)` 恢复。问题：转人工被写死在路由层，模型想调工具也拦不住路由先判。
+2. **加建单：`prepare_ticket` + `ticket_confirm` 二次确认**。又做了一套 `prepare_ticket` 工具 → `ticket_confirm` 节点 → `interrupt` 等用户确认的流程。问题：两种触发方式（路由规则、模型工具）互相打架。典型故障：投诉消息里模型发出 `check_after_sales`、`prepare_ticket` 调用后，路由直接进 `handoff` 中断，工具没有执行、历史里留下没有回执的 `tool_calls`，下一轮请求直接 400（`An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'`）。
+3. **加到 Web：人工接管后消息谁回、上下文谁管**。一开始人工回复仍走 `interrupt` 恢复，等待期间用户再提问、人工回复之后继续聊、结束人工后回到 Agent 都没有明确的状态流转设计。出现了人工接管后 Agent 还在回、用户消息不断堆上下文、`/resume` 只能恢复一次、`index.html` 删函数漏了 `};` 导致整段脚本不执行等问题。
+
+**改口径的过程（反复了好几次）**
+
+1. 起初把“用户明确要求转人工”和“投诉/补偿/超期”都当作自动转人工条件；
+2. 后来改成只响应明确要求，新增 `request_human` 工具；
+3. 期间还讨论过 `prepare_ticket → ticket_confirm` 与 `request_human → handoff` 的先后优先级，用户提出人工客服应放最后；
+4. 最终定稿：建单不需要二次确认，`prepare_ticket` 建单和转人工合并到 `handoff` 节点；`request_human` 只在用户明确要求时调用；两者都进入人工接管（`waiting_human=True`）；等待期间 Agent 仍可回答；人工回复（`/reply`）后 `human_active=True` 接管，`/chat` 只把用户消息写入 checkpoint、不调模型；`/handoff/end` 结束人工服务回到 Agent。`ticket_confirm`、`/resume`、`detect_handoff` 关键词兜底随之删除。
+
+**根因与教训**
+
+- 根因不是某一处代码写错，而是一开始没有先定义清楚人工客服的角色与边界：触发条件（谁发起）、状态机（等待/接管/结束）、数据归属（工单归属、幂等键）、确认机制（系统还是模型、要不要 `interrupt`）。没写下来就直接写代码，导致一个功能在路由规则和工具两种入口之间来回摇摆。
+- 教训：新增领域能力前先在文档里写清“触发条件 / 状态机 / 数据归属 / 边界”，再动代码；一次只引入一种机制，不要在路由规则和工具之间做双入口。
+- 现在 `README.md`、`docs/PROJECT.md` 已按工具触发 + `waiting_human` / `human_active` 状态机的实现同步。第一～五节里的 `ticket_confirm`、`interrupt`、`/resume`、`detect_handoff` 描述仅作当时排查记录保留，不代表当前实现。
+- 仍待清理的尾巴：`src/app/graph/prompts.py` 第 52 行“并建议转人工”、第 54 行“情绪激烈直接告知可以转人工”与“只有明确要求才调用 `request_human`”口径冲突；历史验收脚本 `scripts/step5_handoff_check.py`、`scripts/step6_ticket_check.py` 仍停留在 `interrupt` / `Command(resume)` 旧流程，待更新。
